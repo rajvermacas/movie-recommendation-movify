@@ -20,6 +20,7 @@ function makeConversationId(): string {
 
 type Params = {
   activeMood: MoodName;
+  activeCategoryLabel?: string | null;
   activeView: 'galaxy' | 'vault';
   inPerson: boolean;
   selectedItem: StageTitle | null;
@@ -32,6 +33,7 @@ type Params = {
 
 export function useChat({
   activeMood,
+  activeCategoryLabel = null,
   activeView,
   inPerson,
   selectedItem,
@@ -103,7 +105,9 @@ export function useChat({
             : activeView === 'vault'
               ? 'vault'
               : 'stage',
-        activeMood,
+        activeMood: activeCategoryLabel
+          ? activeCategoryLabel.slice(0, 40)
+          : activeMood,
         ...(selectedItem
           ? {
               selectedTitleType: selectedItem.type as MediaType,
@@ -212,6 +216,7 @@ export function useChat({
       }
     },
     [
+      activeCategoryLabel,
       activeMood,
       activeView,
       chatBusy,

@@ -19,7 +19,20 @@ import {
   SPIN_PREVIOUS_BUTTON_MS,
   SPIN_PREVIOUS_SETS_KEPT,
 } from './spinRefresh';
-import { inferMoodFromGenres, moodController, resolveMoodName } from './moods';
+import { moodController, resolveMoodName } from './moods';
+import { paletteForVibe } from './vibePalette';
+import {
+  categoryStateToken,
+  type BecauseRef,
+  type HomeTitleWithExtras,
+} from './categories';
+import {
+  cancelBackgroundVibes,
+  getCachedVibes,
+  isVibeSettled,
+  scheduleBackgroundVibes,
+  subscribeVibes,
+} from './vibeCache';
 import { useReactions, EMPTY_REACTION } from './hooks/useReactions';
 import { useNavigation } from './hooks/useNavigation';
 import { useChat } from './hooks/useChat';
@@ -31,6 +44,7 @@ import { ChatPanel } from './components/ChatPanel';
 import { LibraryPanel } from './components/LibraryPanel';
 import { SearchPanel } from './components/SearchPanel';
 import { PromptDock } from './components/PromptDock';
+import { BrowseSheet } from './components/BrowseSheet';
 
 function homeToStage(item: HomeTitle): StageTitle {
   return {
@@ -43,7 +57,7 @@ function homeToStage(item: HomeTitle): StageTitle {
     posterUrl: item.posterUrl,
     rating: item.rating,
     votes: item.votes,
-    mood: item.mood ?? inferMoodFromGenres(item.genreIds),
+    mood: paletteForVibe(null, item.genreIds),
     ignored: item.ignored,
   };
 }
@@ -59,7 +73,7 @@ function shownToStage(item: ShownTitle): StageTitle {
     posterUrl: item.posterUrl,
     rating: item.rating,
     votes: item.votes,
-    mood: inferMoodFromGenres(item.genreIds),
+    mood: paletteForVibe(null, item.genreIds),
     ignored: null,
     reason: item.reason,
   };
@@ -94,8 +108,11 @@ export function App() {
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [libraryTab, setLibraryTab] = useState<LibraryTab>('loved');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [browseOpen, setBrowseOpen] = useState(false);
   const [chatFocusToken, setChatFocusToken] = useState(0);
   const [highlightKey, setHighlightKey] = useState<string | null>(null);
+  const [vibeRev, setVibeRev] = useState(0);
+  const becauseMapRef = useRef<Map<string, BecauseRef>>(new Map());
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const searchBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -135,6 +152,7 @@ export function App() {
   } | null>(null);
   const spinRefreshingRef = useRef(false);
   const spinEnabledRef = useRef(false);
+  const inCategoryRef = useRef(false);
   const sceneApiRef = useRef<StageSceneApi | null>(null);
   const spinStatusTimerRef = useRef<number | null>(null);
   const previousTimerRef = useRef<number | null>(null);
@@ -152,11 +170,24 @@ export function App() {
     while (arr.length > SPIN_EXCLUDE_CAP) arr.shift();
   }, []);
 
+  const captureBecause = useCallback((items: readonly HomeTitleWithExtras[]) => {
+    for (const item of items) {
+      const k = titleKey(item.type, item.id);
+      if (item.because) {
+        becauseMapRef.current.set(k, item.because);
+      } else {
+        becauseMapRef.current.delete(k);
+      }
+    }
+  }, []);
+
   const applyHomePayload = useCallback(
     (
       homeRes: HomeResponse,
       opts?: { kind?: 'reaction' | 'home'; reactionKey?: string | null },
     ) => {
+      captureBecause(homeRes.galaxy as HomeTitleWithExtras[]);
+      captureBecause(homeRes.vault as HomeTitleWithExtras[]);
       const galaxy = homeRes.galaxy.slice(0, 24).map(homeToStage);
       const vault = homeRes.vault.slice(0, 14).map(homeToStage);
       addShown('galaxy', galaxy);
@@ -169,7 +200,7 @@ export function App() {
         setSetChangeToken((n) => n + 1);
       }
     },
-    [addShown],
+    [addShown, captureBecause],
   );
 
   const scheduleHomeRefresh = useCallback((reactionKey?: string | null) => {
@@ -224,17 +255,39 @@ export function App() {
     canvasRef.current?.focus({ preventScroll: true });
   }, []);
 
-  const nav = useNavigation({ setMood, closeChatOnMobile, focusStage });
+  const onCategoryWave = useCallback(() => {
+    setWaveSwapToken((n) => n + 1);
+  }, []);
+
+  const nav = useNavigation({
+    setMood,
+    closeChatOnMobile,
+    focusStage,
+    onCaptureBecause: captureBecause,
+    onCategoryWave,
+  });
   const rx = useReactions(scheduleHomeRefresh);
 
   inSubsetRef.current = nav.subset.kind !== 'none';
   activeViewRef.current = nav.activeView;
-  // Spin-to-refresh (and its buttons) also work while the title card is
-  // open; the scene protects the selected poster's slot. Still off during
-  // search, library, person/chat subsets (subset.kind !== 'none') and,
-  // in the scene tracker, while typing in a text field.
-  const spinEnabledNow = nav.subset.kind === 'none' && !searchOpen && !libraryOpen;
+  const inCategoryNow = nav.subset.kind === 'category';
+  inCategoryRef.current = inCategoryNow;
+  // Spin-to-refresh also works inside a category and while the title card is
+  // open; the scene protects the open poster's slot.
+  const spinEnabledNow =
+    (nav.subset.kind === 'none' || inCategoryNow) &&
+    !searchOpen &&
+    !libraryOpen &&
+    !browseOpen;
   spinEnabledRef.current = spinEnabledNow;
+
+  useEffect(() => {
+    const unsub = subscribeVibes(() => setVibeRev((n) => n + 1));
+    return () => {
+      unsub();
+      cancelBackgroundVibes();
+    };
+  }, []);
 
   const showSpinStatus = useCallback((message: string) => {
     setSpinStatus(message);
@@ -251,7 +304,7 @@ export function App() {
 
   const handleSpinPrefetch = useCallback(
     (view: 'galaxy' | 'vault') => {
-      if (spinRefreshingRef.current || !spinEnabledRef.current) return;
+      if (spinRefreshingRef.current || !spinEnabledRef.current || inCategoryRef.current) return;
       if (prefetchRef.current?.view === view) return;
       const promise = startFreshFetch(view);
       prefetchRef.current = { view, promise, round: roundRef.current[view] };
@@ -265,6 +318,31 @@ export function App() {
   const applySpinRefresh = useCallback(
     async (view: 'galaxy' | 'vault') => {
       if (spinRefreshingRef.current || !spinEnabledRef.current) return;
+      if (nav.subset.kind === 'category') {
+        spinRefreshingRef.current = true;
+        setSpinRefreshing(true);
+        sceneApiRef.current?.resetSpinCharge();
+        try {
+          const res = await nav.refreshActiveCategory();
+          if (res) {
+            nav.setSubsetFocusToken((n) => n + 1);
+            setWaveSwapToken((n) => n + 1);
+            showSpinStatus(
+              res.relaxed
+                ? 'Broadened slightly to fill the globe'
+                : res.recycled
+                  ? "You've seen most of these; bringing some back"
+                  : 'Fresh picks',
+            );
+          }
+        } catch {
+          showSpinStatus("Couldn't fetch fresh picks — your current posters stayed put.");
+        } finally {
+          spinRefreshingRef.current = false;
+          setSpinRefreshing(false);
+        }
+        return;
+      }
       spinRefreshingRef.current = true;
       setSpinRefreshing(true);
       sceneApiRef.current?.resetSpinCharge();
@@ -273,6 +351,7 @@ export function App() {
       try {
         const data = await (prefetched?.promise ?? startFreshFetch(view));
         if (!data.titles || data.titles.length === 0) throw new Error('No fresh titles.');
+        captureBecause(data.titles as HomeTitleWithExtras[]);
         const cap = view === 'galaxy' ? 24 : 14;
         const newTitles = data.titles.slice(0, cap).map(homeToStage);
         const prevTitles = view === 'galaxy' ? galaxyTitlesRef.current : vaultTitlesRef.current;
@@ -307,7 +386,7 @@ export function App() {
         sceneApiRef.current?.resetSpinCharge();
       }
     },
-    [addShown, showSpinStatus, startFreshFetch],
+    [addShown, captureBecause, nav, showSpinStatus, startFreshFetch],
   );
 
   const handlePreviousPicks = useCallback(() => {
@@ -376,8 +455,38 @@ export function App() {
     if (nav.subset.kind === 'person' && nav.subset.stack.length > 0) {
       return nav.subset.stack[nav.subset.stack.length - 1].titles;
     }
+    if (nav.subset.kind === 'category' && nav.subset.stack.length > 0) {
+      return nav.subset.stack[nav.subset.stack.length - 1].titles;
+    }
     return nav.activeView === 'vault' ? vaultTitles : galaxyTitles;
   }, [galaxyTitles, nav.activeView, nav.subset, vaultTitles]);
+
+  useEffect(() => {
+    if (stageTitles.length > 0) {
+      scheduleBackgroundVibes(stageTitles.map((t) => t.key));
+    }
+  }, [stageTitles]);
+
+  const currentCategory =
+    nav.subset.kind === 'category' && nav.subset.stack.length > 0
+      ? nav.subset.stack[nav.subset.stack.length - 1]
+      : null;
+
+  const selectedVibes = useMemo(() => {
+    void vibeRev;
+    return nav.selectedItem ? getCachedVibes(nav.selectedItem.key) : null;
+  }, [nav.selectedItem, vibeRev]);
+
+  const selectedVibesSettled = useMemo(() => {
+    void vibeRev;
+    return nav.selectedItem ? isVibeSettled(nav.selectedItem.key) : false;
+  }, [nav.selectedItem, vibeRev]);
+
+  // When background AI vibes arrive for the open card, update the palette from the vibe.
+  useEffect(() => {
+    if (!nav.selectedItem || !selectedVibes || selectedVibes.source !== 'ai') return;
+    setMood(paletteForVibe(selectedVibes.lead, nav.selectedDetails?.genreIds ?? []));
+  }, [nav.selectedDetails?.genreIds, nav.selectedItem, selectedVibes, setMood]);
 
   const sceneMode = useMemo<'galaxy' | 'vault' | 'subset'>(() => {
     if (nav.subset.kind !== 'none') return 'subset';
@@ -495,8 +604,9 @@ export function App() {
 
   const chat = useChat({
     activeMood,
+    activeCategoryLabel: currentCategory ? categoryStateToken(currentCategory.filter) : null,
     activeView: nav.activeView,
-    inPerson: nav.subset.kind === 'person',
+    inPerson: nav.subset.kind === 'person' || nav.subset.kind === 'category',
     selectedItem: nav.selectedItem,
     stageTitles,
     onAction: dispatchAgentAction,
@@ -661,10 +771,12 @@ export function App() {
 
   const switchTopView = useCallback(
     (view: 'galaxy' | 'vault') => {
+      setBrowseOpen(false);
       nav.cancelPendingPerson();
       nav.setSubset({ kind: 'none' });
       nav.setActiveView(view);
       nav.setPersonError(null);
+      nav.setCategoryError(null);
       nav.closeDetail();
       setMood('daylight');
     },
@@ -684,9 +796,16 @@ export function App() {
           closeSearch();
         } else if (libraryOpen) {
           closeLibrary();
+        } else if (browseOpen) {
+          setBrowseOpen(false);
         } else if (nav.selectedItem) {
           nav.closeDetail();
-        } else if (nav.subset.kind === 'person' || nav.personLoading) {
+        } else if (
+          nav.subset.kind === 'person' ||
+          nav.subset.kind === 'category' ||
+          nav.personLoading ||
+          nav.categoryLoading
+        ) {
           nav.handlePersonBack();
         } else if (chat.chatOpen) {
           chat.setChatOpen(false);
@@ -701,37 +820,48 @@ export function App() {
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [chat, closeLibrary, closeSearch, libraryOpen, nav, openSearch, rx, searchOpen]);
+  }, [browseOpen, chat, closeLibrary, closeSearch, libraryOpen, nav, openSearch, rx, searchOpen]);
 
   const currentPerson =
     nav.subset.kind === 'person' && nav.subset.stack.length > 0
       ? nav.subset.stack[nav.subset.stack.length - 1]
       : null;
 
-  const statusPrefix = nav.personLoading
-    ? null
-    : currentPerson
-      ? currentPerson.role === 'Cast'
-        ? 'Movies with '
-        : 'Movies by '
-      : nav.subset.kind === 'chat'
-        ? 'Showing: '
-        : null;
+  const statusPrefix =
+    nav.personLoading || nav.categoryLoading
+      ? null
+      : currentPerson
+        ? currentPerson.role === 'Cast'
+          ? 'Movies with '
+          : 'Movies by '
+        : currentCategory
+          ? currentCategory.relaxed
+            ? 'Showing (broadened): '
+            : null
+          : nav.subset.kind === 'chat'
+            ? 'Showing: '
+            : null;
 
   const statusLabel = nav.personLoading
     ? 'Loading filmography…'
-    : currentPerson
-      ? currentPerson.name
-      : nav.subset.kind === 'chat'
-        ? nav.subset.label
-        : null;
+    : nav.categoryLoading
+      ? 'Loading category…'
+      : currentPerson
+        ? currentPerson.name
+        : currentCategory
+          ? currentCategory.label
+          : nav.subset.kind === 'chat'
+            ? nav.subset.label
+            : null;
 
-  const bannerError = serverError ?? nav.personError;
+  const bannerError = serverError ?? nav.categoryError ?? nav.personError;
   const showBanner = Boolean(
     bannerError &&
       !(chat.chatOpen && chat.latestChatError && bannerError === chat.latestChatError),
   );
   const lastUndo = rx.undoStack[rx.undoStack.length - 1] ?? null;
+  const categoryEmpty =
+    Boolean(currentCategory && !nav.categoryLoading && currentCategory.titles.length === 0);
 
   return (
     <>
@@ -794,11 +924,49 @@ export function App() {
               <button type="button" className="reset-btn" onClick={() => void loadInitialData()}>
                 Retry
               </button>
+            ) : nav.categoryError ? (
+              <>
+                <button type="button" className="reset-btn" onClick={nav.retryLastCategory}>
+                  Retry
+                </button>
+                <button type="button" className="reset-btn" onClick={() => nav.setCategoryError(null)}>
+                  Dismiss
+                </button>
+              </>
             ) : (
               <button type="button" className="reset-btn" onClick={() => nav.setPersonError(null)}>
                 Dismiss
               </button>
             )}
+          </div>
+        )}
+
+        {categoryEmpty && currentCategory && (
+          <div className="category-empty-card" role="status">
+            <p>No titles found for this mix</p>
+            <div className="category-empty-actions">
+              {currentCategory.filter.vibeId && (
+                <button
+                  type="button"
+                  className="reset-btn"
+                  onClick={() => nav.dropCategoryPart('vibe')}
+                >
+                  Drop vibe
+                </button>
+              )}
+              {currentCategory.filter.genreId != null && (
+                <button
+                  type="button"
+                  className="reset-btn"
+                  onClick={() => nav.dropCategoryPart('genre')}
+                >
+                  Drop genre
+                </button>
+              )}
+              <button type="button" className="reset-btn" onClick={nav.handlePersonBack}>
+                Back
+              </button>
+            </div>
           </div>
         )}
 
@@ -840,16 +1008,18 @@ export function App() {
           busy={chat.chatBusy}
           statusPrefix={statusPrefix}
           statusLabel={statusLabel}
-          personLoading={nav.personLoading}
-          isPersonView={Boolean(currentPerson || nav.personLoading)}
+          personLoading={nav.personLoading || nav.categoryLoading}
+          isPersonView={Boolean(currentPerson || currentCategory || nav.personLoading || nav.categoryLoading)}
+          browseOpen={browseOpen}
           hasChatMessages={chat.chatMessages.length > 0}
           fallbackMode={webglUnavailable}
           personalised={personalised}
           showNewPicks={spinEnabledNow}
           newPicksDisabled={spinRefreshing}
-          showPreviousPicks={showPreviousPicks && spinEnabledNow}
+          showPreviousPicks={showPreviousPicks && spinEnabledNow && !inCategoryNow}
           onNewPicks={() => void applySpinRefresh(activeViewRef.current)}
           onPreviousPicks={handlePreviousPicks}
+          onToggleBrowse={() => setBrowseOpen((o) => !o)}
           onDraftChange={chat.setChatDraft}
           onSubmit={(t) => void chat.sendChatMessage(t)}
           onOpenChat={() => {
@@ -910,6 +1080,11 @@ export function App() {
         synopsisLoading={nav.synopsisLoading}
         synopsisError={nav.synopsisError}
         mood={activeMood}
+        vibes={selectedVibes}
+        vibesSettled={selectedVibesSettled}
+        because={nav.selectedItem ? (becauseMapRef.current.get(nav.selectedItem.key) ?? null) : null}
+        activeGenreId={currentCategory?.filter.genreId ?? null}
+        activeVibeId={currentCategory?.filter.vibeId ?? null}
         reaction={nav.selectedItem ? (rx.reactions[nav.selectedItem.key] ?? EMPTY_REACTION) : EMPTY_REACTION}
         savingReaction={Boolean(nav.selectedItem && rx.savingKeys[nav.selectedItem.key])}
         reactionError={rx.reactionError}
@@ -920,6 +1095,13 @@ export function App() {
         }}
         onRetrySynopsis={nav.retrySynopsis}
         onSelectPerson={(id, name, role) => void nav.handleSelectPerson(id, name, role)}
+        onSelectGenre={(genreId, genreName) =>
+          void nav.handleSelectCategory({ genreId, genreName }, { combine: Boolean(currentCategory) })
+        }
+        onSelectVibe={(vibeId, vibeLabel) =>
+          void nav.handleSelectCategory({ vibeId, vibeLabel }, { combine: Boolean(currentCategory) })
+        }
+        onSelectBecause={(ref) => nav.loadBecauseTitle(ref)}
         onToggleOpinion={(kind) => {
           if (!nav.selectedItem) return;
           void rx.toggleOpinion(
@@ -969,6 +1151,18 @@ export function App() {
         onOpenTitle={openFromSearch}
         onPrefetchTitle={prefetchFromSearch}
         onToggleOpinion={(target, kind) => void rx.toggleOpinion(target, kind)}
+      />
+
+      <BrowseSheet
+        open={browseOpen}
+        activeCategory={currentCategory?.filter ?? null}
+        onClose={() => setBrowseOpen(false)}
+        onSelectGenre={(genreId, genreName) =>
+          void nav.handleSelectCategory({ genreId, genreName })
+        }
+        onSelectVibe={(vibeId, vibeLabel) =>
+          void nav.handleSelectCategory({ vibeId, vibeLabel })
+        }
       />
     </>
   );

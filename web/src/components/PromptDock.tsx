@@ -8,6 +8,7 @@ type Props = {
   statusLabel: string | null;
   personLoading?: boolean;
   isPersonView: boolean;
+  browseOpen?: boolean;
   hasChatMessages: boolean;
   fallbackMode: boolean;
   personalised: boolean | null;
@@ -16,6 +17,7 @@ type Props = {
   showPreviousPicks?: boolean;
   onNewPicks?: () => void;
   onPreviousPicks?: () => void;
+  onToggleBrowse?: () => void;
   onDraftChange: (value: string) => void;
   onSubmit: (text: string) => void;
   onOpenChat: () => void;
@@ -31,6 +33,7 @@ export function PromptDock({
   statusLabel,
   personLoading = false,
   isPersonView,
+  browseOpen = false,
   hasChatMessages,
   fallbackMode,
   personalised,
@@ -39,6 +42,7 @@ export function PromptDock({
   showPreviousPicks = false,
   onNewPicks,
   onPreviousPicks,
+  onToggleBrowse,
   onDraftChange,
   onSubmit,
   onOpenChat,
@@ -68,9 +72,21 @@ export function PromptDock({
             </span>
           )}
           {isPersonView ? (
-            <button className="reset-btn" type="button" onClick={onBack}>
-              Back
-            </button>
+            <span className="status-actions">
+              {onToggleBrowse && (
+                <button
+                  className="reset-btn"
+                  type="button"
+                  aria-expanded={browseOpen}
+                  onClick={onToggleBrowse}
+                >
+                  Browse
+                </button>
+              )}
+              <button className="reset-btn" type="button" onClick={onBack}>
+                Back
+              </button>
+            </span>
           ) : (
             <button className="reset-btn" type="button" onClick={onReset}>
               Reset
@@ -132,6 +148,19 @@ export function PromptDock({
         {fallbackMode
           ? 'Flat view · select any title'
           : 'Swipe to spin, pinch to zoom, click a poster'}
+        {onToggleBrowse && !isPersonView && (
+          <>
+            {' · '}
+            <button
+              type="button"
+              className="spin-hint-btn"
+              aria-expanded={browseOpen}
+              onClick={onToggleBrowse}
+            >
+              Browse
+            </button>
+          </>
+        )}
         {showNewPicks && (
           <>
             {' · '}

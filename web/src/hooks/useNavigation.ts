@@ -5,14 +5,24 @@ import type {
   TitleDetailsResponse,
 } from '../types';
 import { titleKey } from '../types';
-import { fetchPerson, fetchSynopsis } from '../api';
-import { inferMoodFromGenres } from '../moods';
+import { fetchFreshHome, fetchPerson, fetchSynopsis } from '../api';
+import {
+  formatCategoryLabel,
+  hasActiveCategory,
+  type BecauseRef,
+  type CategoryFilter,
+  type HomeTitleWithExtras,
+  type TitleVibes,
+} from '../categories';
+import { paletteForVibe } from '../vibePalette';
+import { getCachedVibes, requestSingleVibes, setCachedVibes } from '../vibeCache';
 import { prefetchTitleDetails, requestTitleDetails } from '../titleCache';
 
 export type SubsetMode =
   | { kind: 'none' }
   | { kind: 'chat'; label: string; titles: StageTitle[] }
-  | { kind: 'person'; stack: PersonFrame[] };
+  | { kind: 'person'; stack: PersonFrame[] }
+  | { kind: 'category'; stack: CategoryFrame[] };
 
 export type PersonFrame = {
   id: number;
@@ -23,13 +33,77 @@ export type PersonFrame = {
   prevSubset: SubsetMode;
 };
 
+export type CategoryFrame = {
+  filter: CategoryFilter;
+  label: string;
+  view: 'galaxy' | 'vault';
+  round: number;
+  relaxed: boolean;
+  recycled: boolean;
+  shownRefs: string[];
+  titles: StageTitle[];
+  originItem: StageTitle | null;
+  prevSubset: SubsetMode;
+  paletteMood: MoodName;
+};
+
+type TitleDetailsWithVibes = TitleDetailsResponse & {
+  vibes?: TitleVibes | null;
+};
+
 type Params = {
   setMood: (m: MoodName) => void;
   closeChatOnMobile: () => void;
   focusStage: () => void;
+  onCaptureBecause?: (items: readonly HomeTitleWithExtras[]) => void;
+  onCategoryWave?: () => void;
 };
 
-export function useNavigation({ setMood, closeChatOnMobile, focusStage }: Params) {
+const SPIN_EXCLUDE_CAP_CAT = 120;
+
+function homeTitleToStageForCategory(item: HomeTitleWithExtras): StageTitle {
+  return {
+    key: titleKey(item.type, item.id),
+    id: item.id,
+    type: item.type,
+    title: item.title,
+    year: item.year,
+    overview: '',
+    posterUrl: item.posterUrl,
+    rating: item.rating,
+    votes: item.votes,
+    mood: paletteForVibe(null, item.genreIds),
+    ignored: item.ignored,
+  };
+}
+
+function moodForCategory(filter: CategoryFilter): MoodName {
+  if (filter.vibeId) {
+    return paletteForVibe(filter.vibeId, filter.genreId != null ? [filter.genreId] : []);
+  }
+  if (filter.genreId != null) {
+    return paletteForVibe(null, [filter.genreId]);
+  }
+  if (filter.mood) {
+    return filter.mood;
+  }
+  return 'daylight';
+}
+
+function getRestingMood(subset: SubsetMode): MoodName {
+  if (subset.kind === 'category' && subset.stack.length > 0) {
+    return subset.stack[subset.stack.length - 1].paletteMood;
+  }
+  return 'daylight';
+}
+
+export function useNavigation({
+  setMood,
+  closeChatOnMobile,
+  focusStage,
+  onCaptureBecause,
+  onCategoryWave,
+}: Params) {
   const [activeView, setActiveView] = useState<'galaxy' | 'vault'>('galaxy');
   const [subset, setSubset] = useState<SubsetMode>({ kind: 'none' });
   const [subsetFocusToken, setSubsetFocusToken] = useState(0);
@@ -44,6 +118,8 @@ export function useNavigation({ setMood, closeChatOnMobile, focusStage }: Params
 
   const [personLoading, setPersonLoading] = useState(false);
   const [personError, setPersonError] = useState<string | null>(null);
+  const [categoryLoading, setCategoryLoading] = useState(false);
+  const [categoryError, setCategoryError] = useState<string | null>(null);
 
   const detailReqRef = useRef<AbortController | null>(null);
   const detailSeqRef = useRef(0);
@@ -51,9 +127,16 @@ export function useNavigation({ setMood, closeChatOnMobile, focusStage }: Params
   const synopsisSeqRef = useRef(0);
   const personReqRef = useRef<AbortController | null>(null);
   const personSeqRef = useRef(0);
+  const categoryReqRef = useRef<AbortController | null>(null);
+  const categorySeqRef = useRef(0);
+  const lastCategoryReqRef = useRef<{ filter: CategoryFilter; combine: boolean } | null>(null);
   const detailScrollRef = useRef<HTMLDivElement | null>(null);
   const selectedItemRef = useRef<StageTitle | null>(null);
   selectedItemRef.current = selectedItem;
+  const subsetRef = useRef<SubsetMode>(subset);
+  subsetRef.current = subset;
+  const activeViewRef = useRef<'galaxy' | 'vault'>(activeView);
+  activeViewRef.current = activeView;
 
   const loadSynopsisFor = useCallback(async (item: StageTitle) => {
     const sCtrl = new AbortController();
@@ -100,6 +183,10 @@ export function useNavigation({ setMood, closeChatOnMobile, focusStage }: Params
     personReqRef.current = null;
     personSeqRef.current += 1;
     setPersonLoading(false);
+    categoryReqRef.current?.abort();
+    categoryReqRef.current = null;
+    categorySeqRef.current += 1;
+    setCategoryLoading(false);
   }, []);
 
   const loadTitle = useCallback(
@@ -128,10 +215,17 @@ export function useNavigation({ setMood, closeChatOnMobile, focusStage }: Params
       }
 
       try {
-        const details = await requestTitleDetails(item.type, item.id, true);
+        const details = (await requestTitleDetails(item.type, item.id, true)) as TitleDetailsWithVibes;
         if (ctrl.signal.aborted || reqSeq !== detailSeqRef.current) return;
         setSelectedDetails(details);
-        const serverMood = details.mood ?? inferMoodFromGenres(details.genreIds);
+        if (details.vibes) {
+          setCachedVibes(item.key, details.vibes);
+        } else if (!getCachedVibes(item.key)) {
+          requestSingleVibes(item.key);
+        }
+        const effectiveVibe = details.vibes ?? getCachedVibes(item.key);
+        const leadForPalette = effectiveVibe?.source === 'ai' ? effectiveVibe.lead : null;
+        const serverMood = paletteForVibe(leadForPalette, details.genreIds);
         setMood(serverMood);
         setSelectedItem((prev) =>
           prev && prev.key === item.key
@@ -178,9 +272,213 @@ export function useNavigation({ setMood, closeChatOnMobile, focusStage }: Params
     setSynopsis(null);
     setSynopsisLoading(false);
     setSynopsisError(null);
-    setMood('daylight');
+    setMood(getRestingMood(subsetRef.current));
     focusStage();
   }, [focusStage, setMood]);
+
+  const handleSelectCategory = useCallback(
+    async (
+      incoming: CategoryFilter,
+      opts?: { combine?: boolean; replaceTop?: boolean },
+    ) => {
+      const combine = Boolean(opts?.combine);
+      const replaceTop = Boolean(opts?.replaceTop);
+      const currentSubset = subsetRef.current;
+      const topCategory =
+        currentSubset.kind === 'category' && currentSubset.stack.length > 0
+          ? currentSubset.stack[currentSubset.stack.length - 1]
+          : null;
+
+      let mergedFilter: CategoryFilter = { ...incoming };
+      if (combine && topCategory) {
+        const base = topCategory.filter;
+        const hasIncomingGenre = incoming.genreId != null;
+        const hasIncomingVibe = Boolean(incoming.vibeId);
+        const hasIncomingMood = Boolean(incoming.mood);
+        mergedFilter = {
+          genreId: hasIncomingGenre ? incoming.genreId : (base.genreId ?? null),
+          genreName: hasIncomingGenre ? incoming.genreName : (base.genreName ?? null),
+          vibeId: hasIncomingVibe ? incoming.vibeId : (base.vibeId ?? null),
+          vibeLabel: hasIncomingVibe ? incoming.vibeLabel : (base.vibeLabel ?? null),
+          mood: hasIncomingMood ? incoming.mood : (base.mood ?? null),
+        };
+      }
+      if (!hasActiveCategory(mergedFilter)) return;
+
+      personReqRef.current?.abort();
+      personReqRef.current = null;
+      personSeqRef.current += 1;
+      setPersonLoading(false);
+
+      categoryReqRef.current?.abort();
+      const ctrl = new AbortController();
+      categoryReqRef.current = ctrl;
+      const reqSeq = ++categorySeqRef.current;
+      lastCategoryReqRef.current = { filter: mergedFilter, combine: false };
+
+      const originItem = replaceTop ? (topCategory?.originItem ?? null) : selectedItemRef.current;
+      const prevSubset = replaceTop ? (topCategory?.prevSubset ?? { kind: 'none' }) : currentSubset;
+      const view = topCategory?.view ?? activeViewRef.current;
+
+      setCategoryLoading(true);
+      setCategoryError(null);
+      setPersonError(null);
+      closeDetail();
+
+      const paletteMood = moodForCategory(mergedFilter);
+      let timedOut = false;
+      const timer = window.setTimeout(() => {
+        timedOut = true;
+        ctrl.abort();
+      }, 20_000);
+
+      try {
+        const data = await fetchFreshHome(view, 1, [], ctrl.signal, mergedFilter);
+        if (ctrl.signal.aborted || reqSeq !== categorySeqRef.current) return;
+        const cap = view === 'galaxy' ? 24 : 14;
+        const rawItems = (data.titles ?? []).slice(0, cap) as HomeTitleWithExtras[];
+        onCaptureBecause?.(rawItems);
+        const titles = rawItems.map(homeTitleToStageForCategory);
+        const resolvedFilter: CategoryFilter = {
+          ...mergedFilter,
+          genreName: data.category?.genre?.name ?? mergedFilter.genreName ?? null,
+        };
+        const label = formatCategoryLabel(resolvedFilter);
+        const frame: CategoryFrame = {
+          filter: resolvedFilter,
+          label,
+          view,
+          round: 1,
+          relaxed: Boolean(data.relaxed),
+          recycled: Boolean(data.recycled),
+          shownRefs: titles.map((t) => t.key),
+          titles,
+          originItem,
+          prevSubset,
+          paletteMood,
+        };
+        setMood(paletteMood);
+        setSubset((prev) => {
+          if (replaceTop && prev.kind === 'category' && prev.stack.length > 0) {
+            return { kind: 'category', stack: [...prev.stack.slice(0, -1), frame] };
+          }
+          if (prev.kind === 'category') {
+            return { kind: 'category', stack: [...prev.stack, frame] };
+          }
+          return { kind: 'category', stack: [frame] };
+        });
+        setSubsetFocusToken((n) => n + 1);
+        onCategoryWave?.();
+      } catch (err) {
+        if (!timedOut && (err as Error)?.name === 'AbortError') return;
+        if (reqSeq !== categorySeqRef.current) return;
+        const label = formatCategoryLabel(mergedFilter);
+        setCategoryError(
+          timedOut
+            ? `Could not load ${label} titles.`
+            : err instanceof Error
+              ? err.message
+              : `Could not load ${label} titles.`,
+        );
+        if (originItem && !replaceTop) void loadTitle(originItem);
+      } finally {
+        window.clearTimeout(timer);
+        if (reqSeq === categorySeqRef.current) {
+          setCategoryLoading(false);
+          categoryReqRef.current = null;
+        }
+      }
+    },
+    [closeDetail, loadTitle, onCaptureBecause, onCategoryWave, setMood],
+  );
+
+  const retryLastCategory = useCallback(() => {
+    const last = lastCategoryReqRef.current;
+    if (last) void handleSelectCategory(last.filter, { combine: last.combine });
+  }, [handleSelectCategory]);
+
+  const dropCategoryPart = useCallback(
+    (part: 'genre' | 'vibe' | 'mood') => {
+      const currentSubset = subsetRef.current;
+      if (currentSubset.kind !== 'category' || currentSubset.stack.length === 0) return;
+      const top = currentSubset.stack[currentSubset.stack.length - 1];
+      const nextFilter: CategoryFilter = {
+        ...top.filter,
+        ...(part === 'genre' ? { genreId: null, genreName: null } : {}),
+        ...(part === 'vibe' ? { vibeId: null, vibeLabel: null } : {}),
+        ...(part === 'mood' ? { mood: null } : {}),
+      };
+      if (!hasActiveCategory(nextFilter)) {
+        setSubset(top.prevSubset);
+        setMood(getRestingMood(top.prevSubset));
+        return;
+      }
+      void handleSelectCategory(nextFilter, { replaceTop: true });
+    },
+    [handleSelectCategory, setMood],
+  );
+
+  const refreshActiveCategory = useCallback(async (): Promise<{
+    relaxed: boolean;
+    recycled: boolean;
+  } | null> => {
+    const currentSubset = subsetRef.current;
+    if (currentSubset.kind !== 'category' || currentSubset.stack.length === 0) return null;
+    const top = currentSubset.stack[currentSubset.stack.length - 1];
+    const nextRound = top.round + 1;
+    const data = await fetchFreshHome(
+      top.view,
+      nextRound,
+      top.shownRefs,
+      undefined,
+      top.filter,
+    );
+    const cap = top.view === 'galaxy' ? 24 : 14;
+    const rawItems = (data.titles ?? []).slice(0, cap) as HomeTitleWithExtras[];
+    if (rawItems.length === 0) throw new Error('No fresh titles.');
+    onCaptureBecause?.(rawItems);
+    const titles = rawItems.map(homeTitleToStageForCategory);
+    const nextShown = [...top.shownRefs];
+    for (const t of titles) {
+      if (!nextShown.includes(t.key)) nextShown.push(t.key);
+    }
+    while (nextShown.length > SPIN_EXCLUDE_CAP_CAT) nextShown.shift();
+
+    setSubset((prev) => {
+      if (prev.kind !== 'category' || prev.stack.length === 0) return prev;
+      const curTop = prev.stack[prev.stack.length - 1];
+      if (curTop.label !== top.label || curTop.view !== top.view) return prev;
+      const updated: CategoryFrame = {
+        ...curTop,
+        round: nextRound,
+        relaxed: Boolean(data.relaxed),
+        recycled: Boolean(data.recycled),
+        shownRefs: nextShown,
+        titles,
+      };
+      return { kind: 'category', stack: [...prev.stack.slice(0, -1), updated] };
+    });
+    return { relaxed: Boolean(data.relaxed), recycled: Boolean(data.recycled) };
+  }, [onCaptureBecause]);
+
+  const loadBecauseTitle = useCallback(
+    (ref: BecauseRef) => {
+      void loadTitle({
+        key: titleKey(ref.type, ref.id),
+        id: ref.id,
+        type: ref.type,
+        title: ref.title,
+        year: null,
+        overview: '',
+        posterUrl: null,
+        rating: null,
+        votes: 0,
+        mood: 'daylight',
+        ignored: null,
+      });
+    },
+    [loadTitle],
+  );
 
   const handleSelectPerson = useCallback(
     async (id: number, name: string, role: string) => {
@@ -274,7 +572,7 @@ export function useNavigation({ setMood, closeChatOnMobile, focusStage }: Params
   );
 
   const handlePersonBack = useCallback(() => {
-    if (personLoading) {
+    if (personLoading || categoryLoading) {
       cancelPendingPerson();
       return;
     }
@@ -282,21 +580,38 @@ export function useNavigation({ setMood, closeChatOnMobile, focusStage }: Params
       closeDetail();
       return;
     }
+    if (subset.kind === 'category' && subset.stack.length > 0) {
+      const stack = subset.stack.slice();
+      const popped = stack.pop()!;
+      const nextSubset: SubsetMode = stack.length > 0 ? { kind: 'category', stack } : popped.prevSubset;
+      setSubset(nextSubset);
+      if (popped.originItem) {
+        void loadTitle(popped.originItem);
+      } else {
+        setMood(getRestingMood(nextSubset));
+      }
+      return;
+    }
     if (subset.kind !== 'person' || subset.stack.length === 0) return;
     const stack = subset.stack.slice();
     const popped = stack.pop()!;
-    if (stack.length > 0) {
-      setSubset({ kind: 'person', stack });
-    } else {
-      // Restore previous subset (e.g. chat picks) instead of losing it (rweb.md #12)
-      setSubset(popped.prevSubset);
-    }
+    const nextSubset: SubsetMode = stack.length > 0 ? { kind: 'person', stack } : popped.prevSubset;
+    setSubset(nextSubset);
     if (popped.originItem) {
       void loadTitle(popped.originItem);
     } else {
-      setMood('daylight');
+      setMood(getRestingMood(nextSubset));
     }
-  }, [cancelPendingPerson, closeDetail, loadTitle, personLoading, selectedItem, setMood, subset]);
+  }, [
+    cancelPendingPerson,
+    categoryLoading,
+    closeDetail,
+    loadTitle,
+    personLoading,
+    selectedItem,
+    setMood,
+    subset,
+  ]);
 
   return {
     activeView,
@@ -315,13 +630,21 @@ export function useNavigation({ setMood, closeChatOnMobile, focusStage }: Params
     personLoading,
     personError,
     setPersonError,
+    categoryLoading,
+    categoryError,
+    setCategoryError,
     detailScrollRef,
     cancelPendingPerson,
     loadTitle,
+    loadBecauseTitle,
     retrySynopsis,
     prefetchTitle,
     closeDetail,
     handleSelectPerson,
+    handleSelectCategory,
+    retryLastCategory,
+    dropCategoryPart,
+    refreshActiveCategory,
     handlePersonBack,
   };
 }

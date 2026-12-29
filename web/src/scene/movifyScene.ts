@@ -150,22 +150,18 @@ export class MovifyScene {
     this.spinTracker = new SpinChargeTracker({
       // Spin-to-refresh also works while the title card is open (the open
       // poster's slot is protected). Still off while typing in a text field.
+      // The page decides per view: on in Galaxy, Vault and categories, off for people.
       isEnabled: () =>
-        (this.mode === 'galaxy' || this.mode === 'vault') &&
         !this.isTextFocused() &&
         this.callbacks.isSpinEnabled?.() !== false,
       onCharge: (charge) => {
         this.spinCharge = charge;
       },
       onPrefetch: () => {
-        if (this.mode === 'galaxy' || this.mode === 'vault') {
-          this.callbacks.onSpinPrefetch?.(this.mode);
-        }
+        this.callbacks.onSpinPrefetch?.(this.mode === 'vault' ? 'vault' : 'galaxy');
       },
       onTrigger: () => {
-        if (this.mode === 'galaxy' || this.mode === 'vault') {
-          this.callbacks.onSpinTrigger?.(this.mode);
-        }
+        this.callbacks.onSpinTrigger?.(this.mode === 'vault' ? 'vault' : 'galaxy');
       },
     });
 
@@ -420,7 +416,7 @@ export class MovifyScene {
       }
     }
 
-    if (next.mode === 'subset' || this.callbacks.isSpinEnabled?.() === false) {
+    if (this.callbacks.isSpinEnabled?.() === false) {
       this.spinTracker.reset();
       this.spinCharge = 0;
     }
@@ -447,9 +443,7 @@ export class MovifyScene {
 
   private updateSpinRing(): void {
     // Visible beside the open card too (camera frames the free area).
-    const show =
-      this.spinCharge >= SPIN.FEEDBACK_THRESHOLD &&
-      (this.mode === 'galaxy' || this.mode === 'vault');
+    const show = this.spinCharge >= SPIN.FEEDBACK_THRESHOLD;
     this.ringGroup.visible = show;
     if (!show) {
       if (this.spinUiVisible) {

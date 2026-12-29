@@ -1,6 +1,6 @@
+import type { CategoryFilter, FreshCategoryResponse, TitleVibes, VibeListItem } from './categories';
 import type {
   AgentEvent,
-  FreshResponse,
   HealthResponse,
   HomeResponse,
   LibraryItem,
@@ -65,14 +65,39 @@ export async function fetchFreshHome(
   round: number,
   excludeRefs: readonly string[],
   signal?: AbortSignal,
-): Promise<FreshResponse> {
+  category?: CategoryFilter,
+): Promise<FreshCategoryResponse> {
   const params = new URLSearchParams();
   params.set('view', view);
-  params.set('round', String(round));
+  params.set('round', String(Math.max(1, round)));
   if (excludeRefs.length > 0) {
     params.set('exclude', excludeRefs.join(','));
   }
-  return readJson<FreshResponse>(`/api/home/fresh?${params.toString()}`, { signal });
+  if (category?.genreId != null) {
+    params.set('genre', String(category.genreId));
+  }
+  if (category?.mood) {
+    params.set('mood', category.mood);
+  }
+  if (category?.vibeId) {
+    params.set('vibe', category.vibeId);
+  }
+  return readJson<FreshCategoryResponse>(`/api/home/fresh?${params.toString()}`, { signal });
+}
+
+export async function fetchVibes(
+  refs: readonly string[],
+  signal?: AbortSignal,
+): Promise<{ vibes: Record<string, TitleVibes> }> {
+  const unique = [...new Set(refs)].slice(0, 24);
+  return readJson<{ vibes: Record<string, TitleVibes> }>(
+    `/api/vibes?refs=${encodeURIComponent(unique.join(','))}`,
+    { signal },
+  );
+}
+
+export async function fetchVibesList(signal?: AbortSignal): Promise<{ vibes: VibeListItem[] }> {
+  return readJson<{ vibes: VibeListItem[] }>('/api/vibes/list', { signal });
 }
 
 export async function fetchTitleDetails(

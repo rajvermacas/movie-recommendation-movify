@@ -6,7 +6,9 @@ import type {
   TitleDetailsResponse,
   TitleReactionState,
 } from '../types';
-import { MOODS } from '../moods';
+import type { BecauseRef, TitleVibes } from '../categories';
+import { formatVibeLabel, resolveGenreId } from '../categories';
+import { getVibeLabel } from '../vibeCache';
 import { initialsFor, scoreAria, scoreCaption, scoreMax } from '../format';
 import { ReactionButtons } from './ReactionButtons';
 import {
@@ -38,6 +40,11 @@ type Props = {
   synopsisLoading: boolean;
   synopsisError: string | null;
   mood: MoodName;
+  vibes?: TitleVibes | null;
+  vibesSettled?: boolean;
+  because?: BecauseRef | null;
+  activeGenreId?: number | null;
+  activeVibeId?: string | null;
   reaction: TitleReactionState;
   savingReaction: boolean;
   reactionError: string | null;
@@ -46,6 +53,9 @@ type Props = {
   onRetry: () => void;
   onRetrySynopsis: () => void;
   onSelectPerson: (id: number, name: string, role: string) => void;
+  onSelectGenre?: (genreId: number, genreName: string) => void;
+  onSelectVibe?: (vibeId: string, vibeLabel: string) => void;
+  onSelectBecause?: (ref: BecauseRef) => void;
   onToggleOpinion: (kind: OpinionKind) => void;
 };
 
@@ -123,7 +133,12 @@ export function TitleCard({
   synopsis,
   synopsisLoading,
   synopsisError,
-  mood,
+  mood: _mood,
+  vibes = null,
+  vibesSettled = false,
+  because = null,
+  activeGenreId = null,
+  activeVibeId = null,
   reaction,
   savingReaction,
   reactionError,
@@ -132,8 +147,12 @@ export function TitleCard({
   onRetry,
   onRetrySynopsis,
   onSelectPerson,
+  onSelectGenre,
+  onSelectVibe,
+  onSelectBecause,
   onToggleOpinion,
 }: Props) {
+  void _mood;
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevOpenRef = useRef(false);
   const titleKeyNow = stageItem?.key ?? null;
@@ -240,8 +259,52 @@ export function TitleCard({
             <div className="eyebrow">{typeLabel}</div>
             <h2 id="detailTitle">{title}</h2>
             <div className="meta">{metaLine}</div>
+            {because && (
+              <p className="because-line">
+                Because you loved{' '}
+                <button
+                  type="button"
+                  className="because-link"
+                  onClick={() => onSelectBecause?.(because)}
+                >
+                  {because.title}
+                </button>
+              </p>
+            )}
             <div className="chips" style={{ marginTop: 10 }}>
-              <span className="chip mood-chip">Mood: {MOODS[mood].label}</span>
+              {vibes && vibes.source === 'ai' ? (
+                <>
+                  <button
+                    type="button"
+                    className={`chip mood-chip${activeVibeId === vibes.lead ? ' is-active' : ''}`}
+                    aria-pressed={activeVibeId === vibes.lead}
+                    aria-label={`Show ${getVibeLabel(vibes.lead)} titles`}
+                    onClick={() => onSelectVibe?.(vibes.lead, getVibeLabel(vibes.lead))}
+                  >
+                    {getVibeLabel(vibes.lead)}
+                  </button>
+                  {vibes.supporting.slice(0, 2).map((sup) => {
+                    const supLabel = getVibeLabel(sup.id) || formatVibeLabel(sup.id);
+                    const isActive = activeVibeId === sup.id;
+                    return (
+                      <button
+                        key={sup.id}
+                        type="button"
+                        className={`chip chip-secondary chip-sm${isActive ? ' is-active' : ''}`}
+                        aria-pressed={isActive}
+                        aria-label={`Show ${supLabel} titles`}
+                        onClick={() => onSelectVibe?.(sup.id, supLabel)}
+                      >
+                        {supLabel}
+                      </button>
+                    );
+                  })}
+                </>
+              ) : !vibesSettled && open ? (
+                <span className="skeleton-shell is-shimmering" aria-label="Loading vibe">
+                  <span className="skel vibe-chip-skel" />
+                </span>
+              ) : null}
               {watchedOnly && <span className="watched-pill">Watched</span>}
             </div>
           </div>
@@ -473,11 +536,29 @@ export function TitleCard({
                 <SectionError message="Genres could not be loaded." onRetry={onRetry} />
               ) : details ? (
                 <div className="chips">
-                  {details.genres.map((g) => (
-                    <span className="chip chip-secondary" key={g}>
-                      {g}
-                    </span>
-                  ))}
+                  {details.genres.map((g, idx) => {
+                    const gid = resolveGenreId(g) ?? details.genreIds?.[idx];
+                    if (gid != null && onSelectGenre) {
+                      const isActive = activeGenreId === gid;
+                      return (
+                        <button
+                          key={g}
+                          type="button"
+                          className={`chip chip-secondary${isActive ? ' is-active' : ''}`}
+                          aria-pressed={isActive}
+                          aria-label={`Show ${g} titles`}
+                          onClick={() => onSelectGenre(gid, g)}
+                        >
+                          {g}
+                        </button>
+                      );
+                    }
+                    return (
+                      <span className="chip chip-secondary" key={g}>
+                        {g}
+                      </span>
+                    );
+                  })}
                 </div>
               ) : (
                 <p className="extra-note">No genres available.</p>
