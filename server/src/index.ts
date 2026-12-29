@@ -24,6 +24,7 @@ import { MOODS, buildFreshHomeFeed, buildHomeFeed, isKnownGenreId, moodFor, pars
 import type { Mood } from './home.ts';
 import { createSynopsisService } from './synopsis.ts';
 import { COMMON_VIBES, VIBES, createVibesService, isVibeId, vibeLabel, vibeRefKey } from './vibes.ts';
+import { createReasonInterpreter } from './reason.ts';
 import { loadVibeSeed, seedCardsForVibe, seedTag } from './vibe-category.ts';
 import type { TitleCard } from './tools/tmdb.ts';
 import type { VibeTagInput } from './vibes.ts';
@@ -54,6 +55,12 @@ const deleteReactionBodySchema = z.object({
   id: z.number().int().positive(),
   // Optional: without it, every reaction for the title is cleared.
   reaction: z.enum(['loved', 'like', 'not_for_me', 'notForMe', 'seen', 'watched']).optional(),
+});
+
+const reasonBodySchema = z.object({
+  type: z.enum(['movie', 'tv']),
+  id: z.number().int().positive(),
+  reason: z.string().max(240),
 });
 
 function isAllowedHostHeader(hostHeader: string | undefined): boolean {
@@ -138,6 +145,15 @@ export function createApp(deps: AppDeps): Hono {
     // Live single-title tagging: small batches so a card's vibe lands in ~3s.
     batchSize: 4,
   });
+  const reasonInterpreter = createReasonInterpreter({
+    db: deps.db,
+    modelFactory,
+    providerOptions: lowReasoningProviderOptions,
+    // Same budget as the (working) vibes calls: reasoning models under
+    // contention routinely need well over 15s for one call.
+    timeoutMs: 60_000,
+  });
+
   const vibeSeed = loadVibeSeed();
   const getAnyCachedVibes = (type: 'movie' | 'tv', id: number) =>
     vibesService.getCached(type, id) ?? seedTag(vibeSeed, type, id);
@@ -216,6 +232,8 @@ export function createApp(deps: AppDeps): Hono {
       searchTitles: (query: string, s?: AbortSignal) => tmdb.searchTitles(query, { type: 'multi', limit: 10, signal: s }),
       suggestVibeTitles: suggestVibeTitlesFor,
       tagVibes: tagVibesForCards,
+      getCachedReasonTraits: (reason: string) => reasonInterpreter.getCached(reason),
+      interpretReasonSoon: (reason: string) => reasonInterpreter.interpretSoon(reason),
       entries: memory.list(),
       excludedRefs: new Set([...excluded.seenRefs, ...excluded.notForMeRefs, ...excluded.lovedRefs]),
       excludedNames: new Set([...excluded.seenNames, ...excluded.notForMeNames, ...excluded.lovedNames]),
@@ -495,6 +513,34 @@ export function createApp(deps: AppDeps): Hono {
     return c.json(memory.getTitleReactionState(ref));
   });
 
+  // Optional user reason for a not_for_me title. '' removes it. The reason
+  // text itself is never logged (only its length) and never blocks on AI:
+  // interpretation runs in the background and is cached by the text.
+  app.put('/api/reactions/reason', async (c) => {
+    const rawText = await c.req.text();
+    if (Buffer.byteLength(rawText, 'utf8') > MAX_BODY_BYTES) {
+      return c.json({ error: 'Request body too large.' }, 413);
+    }
+    let json: unknown;
+    try {
+      json = JSON.parse(rawText);
+    } catch {
+      return c.json({ error: 'Invalid JSON.' }, 400);
+    }
+    const parsed = reasonBodySchema.safeParse(json);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid reason payload (type, id and reason up to 240 chars required).' }, 400);
+    }
+    const ref = `${parsed.data.type}:${parsed.data.id}`;
+    const result = memory.setTitleReason(ref, parsed.data.reason);
+    if (!result) {
+      return c.json({ error: 'Title is not marked not for me.' }, 404);
+    }
+    serverLog('reaction.reason', { ref, length: result.reason?.length ?? 0 });
+    if (result.reason) reasonInterpreter.interpretSoon(result.reason);
+    return c.json({ entry: result.entry, reason: result.reason });
+  });
+
   app.get('/api/search', async (c) => {
     const q = (c.req.query('q') ?? '').trim().slice(0, 100);
     if (q.length < 2) return c.json({ results: [] });
@@ -560,6 +606,7 @@ export function createApp(deps: AppDeps): Hono {
       loved: boolean;
       notForMe: boolean;
       watched: boolean;
+      reason: string | null;
       updatedAt: number;
     };
     const groups = new Map<string, LibraryGroup>();
@@ -583,13 +630,17 @@ export function createApp(deps: AppDeps): Hono {
           loved: false,
           notForMe: false,
           watched: false,
+          reason: null,
           updatedAt: entry.createdAt,
         };
         groups.set(key, group);
       }
       group.entryIds.push(entry.id);
       if (isLoved) group.loved = true;
-      if (isNotForMe) group.notForMe = true;
+      if (isNotForMe) {
+        group.notForMe = true;
+        if (group.reason === null && entry.reason) group.reason = entry.reason;
+      }
       if (isWatched) group.watched = true;
       group.updatedAt = Math.max(group.updatedAt, entry.createdAt);
     }
@@ -631,6 +682,7 @@ export function createApp(deps: AppDeps): Hono {
           loved: group.loved,
           notForMe: group.notForMe,
           watched: group.watched || group.loved || group.notForMe,
+          reason: group.reason,
           updatedAt: group.updatedAt,
           entryIds: group.entryIds,
         };

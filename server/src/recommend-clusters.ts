@@ -2,6 +2,7 @@ import { normalizeTitleText } from './home-helpers.ts';
 import type { AiTastePlan } from './recommend-ai.ts';
 import type { MediaType, TitleCard } from './tools/tmdb.ts';
 import type { TitleVibes } from './vibes.ts';
+import type { ReasonTraits } from './reason.ts';
 
 export type SeedProfile = {
   ref: string;
@@ -16,7 +17,10 @@ export type SeedProfile = {
   castIds: number[];
   directorIds: number[];
   keywords: string[];
+  runtimeMinutes?: number | null;
   vibes: TitleVibes | null;
+  /** Interpreted user reason for disliking this seed, when available. */
+  reasonTraits?: ReasonTraits | null;
   recencyWeight: number;
   recPage1: TitleCard[];
   recPage2: TitleCard[];

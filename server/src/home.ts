@@ -407,6 +407,9 @@ export type BuildHomeInput = {
   getPersonCreditCards?: RecommendTmdbDeps['getPersonCreditCards'];
   recommendCache?: RecommendCache;
   getCachedVibes?: (type: MediaType, id: number) => TitleVibes | null;
+  getCachedReasonTraits?: (reason: string) => import('./reason.ts').ReasonTraits | null;
+  /** Background interpretation of uninterpreted not_for_me reasons (never awaited). */
+  interpretReasonSoon?: (reason: string) => void;
   aiPlanService?: AiTastePlanService;
   aiPlanOverride?: AiTastePlan | null;
   triggerAiRefresh?: boolean;
@@ -554,6 +557,13 @@ async function buildHomeFeedInternal(
   const dayKey = now.toISOString().slice(0, 10);
   const cutoffYear = Number(dayKey.slice(0, 4)) - 2;
   const prefs = parsePreferences(input.entries);
+  if (input.interpretReasonSoon) {
+    for (const entry of input.entries) {
+      if (entry.kind === 'not_for_me' && entry.reason && !input.getCachedReasonTraits?.(entry.reason)) {
+        input.interpretReasonSoon(entry.reason);
+      }
+    }
+  }
   const { titleExclusionRefs, titleExclusionNames } = buildExclusionSets(input);
 
   const hasRecEngine = Boolean(input.getTitleRecommendations && input.getTitleSimilar);
@@ -579,6 +589,7 @@ async function buildHomeFeedInternal(
       },
       cache,
       getCachedVibes: input.getCachedVibes,
+      getCachedReasonTraits: input.getCachedReasonTraits,
       aiPlanService: input.aiPlanService,
       aiPlanOverride: input.aiPlanOverride,
       avoidedGenreIds: prefs.avoidedGenreIds,
@@ -811,6 +822,7 @@ async function buildHomeFeedInternal(
         },
         cache: input.recommendCache ?? createRecommendCache(),
         getCachedVibes: input.getCachedVibes,
+        getCachedReasonTraits: input.getCachedReasonTraits,
         aiPlanService: input.aiPlanService,
         aiPlanOverride: input.aiPlanOverride,
         avoidedGenreIds: prefs.avoidedGenreIds,

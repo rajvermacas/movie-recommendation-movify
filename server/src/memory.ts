@@ -35,6 +35,8 @@ export type TasteEntry = {
   strength: TasteStrength;
   source: TasteSource;
   quote: string;
+  /** User's own words for why a not_for_me title missed (max 240 chars). */
+  reason?: string | null;
   createdAt: number;
 };
 
@@ -122,6 +124,7 @@ type TasteRow = {
   strength: string;
   source: string;
   quote: string;
+  reason?: string | null;
   created_at: number;
 };
 
@@ -134,6 +137,7 @@ function rowToEntry(row: TasteRow): TasteEntry {
     strength: row.strength as TasteStrength,
     source: row.source as TasteSource,
     quote: row.quote,
+    ...(row.kind === 'not_for_me' ? { reason: row.reason ?? null } : row.reason ? { reason: row.reason } : {}),
     createdAt: row.created_at,
   };
 }
@@ -211,8 +215,8 @@ export function createMemory(db: DatabaseSync) {
         del.run(id);
       }
       db.prepare(
-        `INSERT INTO taste (id, kind, value, normalized_value, title_ref, strength, source, quote, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO taste (id, kind, value, normalized_value, title_ref, strength, source, quote, reason, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         entry.id,
         entry.kind,
@@ -222,6 +226,7 @@ export function createMemory(db: DatabaseSync) {
         entry.strength,
         entry.source,
         entry.quote,
+        null,
         entry.createdAt,
       );
       db.exec('COMMIT;');
@@ -245,6 +250,29 @@ export function createMemory(db: DatabaseSync) {
   function forgetAll(): MemoryChange {
     const result = db.prepare('DELETE FROM taste').run();
     return { action: 'cleared', removedCount: Number(result.changes) };
+  }
+
+  /**
+   * Set (or clear, with '') the user's own reason on a title's not_for_me
+   * entry. Returns the updated entry, or null when the title is not marked
+   * not_for_me. The reason is stored in its own column, never in `quote`.
+   */
+  function setTitleReason(
+    refInput: string,
+    reasonRaw: string,
+  ): { entry: TasteEntry; reason: string | null } | null {
+    const ref = canonicalTitleRef(refInput);
+    if (!ref) return null;
+    const reason = sanitizeControlChars(reasonRaw, 240);
+    const rows = db
+      .prepare("SELECT * FROM taste WHERE kind = 'not_for_me' AND title_ref IS NOT NULL ORDER BY created_at DESC")
+      .all() as TasteRow[];
+    const row = rows.find((r) => canonicalTitleRef(r.title_ref) === ref);
+    if (!row) return null;
+    db.prepare('UPDATE taste SET reason = ? WHERE id = ?').run(reason || null, row.id);
+    const updated = db.prepare('SELECT * FROM taste WHERE id = ?').get(row.id) as TasteRow;
+    const entry = rowToEntry(updated);
+    return { entry, reason: entry.reason ?? null };
   }
 
   /**
@@ -346,6 +374,9 @@ export function createMemory(db: DatabaseSync) {
           ? { genres: attrs.genres.slice(0, 6).map((g) => sanitizeControlChars(g, 40)) }
           : {}),
         ...(attrs?.language ? { language: sanitizeControlChars(attrs.language, 8) } : {}),
+        ...(entry.kind === 'not_for_me'
+          ? { reason: entry.reason ? sanitizeControlChars(entry.reason, 240) : null }
+          : {}),
         // Loved/not_for_me already mean watched; seen alone is watched too.
         ...(entry.kind === 'loved' ||
         entry.kind === 'not_for_me' ||
@@ -449,6 +480,7 @@ export function createMemory(db: DatabaseSync) {
     forgetAll,
     getTitleReactionState,
     deleteTitleReaction,
+    setTitleReason,
     getExcludedSets,
     formatForPrompt,
     ensureConversation,

@@ -66,6 +66,12 @@ const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE messages ADD COLUMN web_tainted INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 3,
+    sql: `
+      ALTER TABLE taste ADD COLUMN reason TEXT;
+    `,
+  },
 ];
 
 export function openDatabase(dbPath: string = DEFAULT_DB_PATH): DatabaseSync {

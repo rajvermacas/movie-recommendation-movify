@@ -9,6 +9,7 @@ import { scoreCandidates, selectFromRanked } from './recommend-score.ts';
 import type { DirectorWorkGroup, RankedCandidate, ScoreResult, SeedProfile, TasteGroup } from './recommend-score.ts';
 import type { MediaType, TitleCard, TitleDetails } from './tools/tmdb.ts';
 import type { TitleVibes, VibeId } from './vibes.ts';
+import type { ReasonTraits } from './reason.ts';
 
 export const SEED_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const PARTIAL_CACHE_TTL_MS = 60 * 1000; // Short retry window for partial failures (Finding 6).
@@ -34,6 +35,7 @@ export type CachedSeedBundle = {
   directorIds: number[];
   directorNames: Array<{ id: number; name: string }>;
   keywords: string[];
+  runtimeMinutes?: number | null;
   recPage1: TitleCard[];
   recPage2: TitleCard[];
   similar: TitleCard[];
@@ -97,7 +99,12 @@ export function createRecommendCache(db?: DatabaseSync, nowFn: () => number = Da
 
 function scoredMemoKey(input: RecommendInput): string {
   const parts: string[] = [];
-  for (const e of input.entries) parts.push(`${e.id}:${e.kind}:${e.titleRef ?? ''}:${e.createdAt}:${e.value.length}`);
+  for (const e of input.entries) {
+    parts.push(`${e.id}:${e.kind}:${e.titleRef ?? ''}:${e.createdAt}:${e.value.length}:${e.reason ?? ''}`);
+    if (e.reason && input.getCachedReasonTraits) {
+      parts.push(`rt:${JSON.stringify(input.getCachedReasonTraits(e.reason))}`);
+    }
+  }
   parts.push(`x:${[...input.excludedRefs].sort().join(',')}`);
   parts.push(`n:${[...input.excludedNames].sort().join(',')}`);
   parts.push(`a:${[...(input.avoidedGenreIds ?? [])].sort((a, b) => a - b).join(',')}`);
@@ -248,6 +255,7 @@ export async function fetchSeedBundle(
       directorIds: (details?.directors ?? []).map((d) => d.id),
       directorNames: (details?.directors ?? []).map((d) => ({ id: d.id, name: d.name })),
       keywords: details?.keywords ?? [],
+      runtimeMinutes: details?.runtimeMinutes ?? null,
       recPage1,
       recPage2,
       similar,
@@ -306,7 +314,7 @@ function computeRecencyWeights(count: number, timestamps: readonly number[]): nu
 
 export type ExtractedTasteRefs = {
   loved: Array<{ ref: string; type: MediaType; id: number; title: string; createdAt: number }>;
-  disliked: Array<{ ref: string; type: MediaType; id: number; title: string; createdAt: number }>;
+  disliked: Array<{ ref: string; type: MediaType; id: number; title: string; createdAt: number; reason?: string | null }> ;
   notes: TasteNoteSummary[];
 };
 
@@ -346,7 +354,7 @@ export function extractTasteRefs(entries: readonly TasteEntry[]): ExtractedTaste
     if (isLoved) {
       loved.push({ ref, type: parsed.type, id: parsed.id, title: entry.value, createdAt: entry.createdAt });
     } else {
-      disliked.push({ ref, type: parsed.type, id: parsed.id, title: entry.value, createdAt: entry.createdAt });
+      disliked.push({ ref, type: parsed.type, id: parsed.id, title: entry.value, createdAt: entry.createdAt, reason: entry.reason ?? null });
     }
   }
   return { loved, disliked, notes };
@@ -356,6 +364,7 @@ function bundleToProfile(
   bundle: CachedSeedBundle,
   recencyWeight: number,
   getCachedVibes?: (type: MediaType, id: number) => TitleVibes | null,
+  reasonTraits?: ReasonTraits | null,
 ): SeedProfile {
   return {
     ref: bundle.ref,
@@ -370,7 +379,9 @@ function bundleToProfile(
     castIds: bundle.castIds,
     directorIds: bundle.directorIds,
     keywords: bundle.keywords,
+    runtimeMinutes: bundle.runtimeMinutes ?? null,
     vibes: getCachedVibes?.(bundle.type, bundle.id) ?? null,
+    ...(reasonTraits !== undefined ? { reasonTraits } : {}),
     recencyWeight,
     recPage1: bundle.recPage1,
     recPage2: bundle.recPage2,
@@ -397,6 +408,7 @@ export type RecommendInput = {
   tmdb: RecommendTmdbDeps;
   cache: RecommendCache;
   getCachedVibes?: (type: MediaType, id: number) => TitleVibes | null;
+  getCachedReasonTraits?: (reason: string) => ReasonTraits | null;
   aiPlanService?: AiTastePlanService;
   aiPlanOverride?: AiTastePlan | null;
   extraCandidates?: readonly TitleCard[];
@@ -481,9 +493,13 @@ export async function computeRecommendations(input: RecommendInput): Promise<Rec
   const lovedProfiles = lovedBundles.map((b, i) =>
     bundleToProfile(b, lovedWeights[i] ?? 1.0, input.getCachedVibes),
   );
-  const dislikedProfiles = dislikedBundles.map((b, i) =>
-    bundleToProfile(b, dislikedWeights[i] ?? 1.0, input.getCachedVibes),
-  );
+  const reasonByRef = new Map<string, string | null>();
+  for (const d of dislikedRefs) reasonByRef.set(d.ref, d.reason ?? null);
+  const dislikedProfiles = dislikedBundles.map((b, i) => {
+    const reason = reasonByRef.get(b.ref) ?? null;
+    const traits = reason ? (input.getCachedReasonTraits?.(reason) ?? null) : undefined;
+    return bundleToProfile(b, dislikedWeights[i] ?? 1.0, input.getCachedVibes, traits);
+  });
 
   // Directors / creators loved at least twice.
   const personCounts = new Map<number, { name: string; lovedRefs: string[] }>();
@@ -523,10 +539,14 @@ export async function computeRecommendations(input: RecommendInput): Promise<Rec
       : input.aiPlanService?.getCached() ?? null;
 
   // Finding 9: reaction keys are built from the FULL uncapped taste lists + notes!
+  const reasonSummaries = dislikedRefs
+    .filter((d) => d.reason)
+    .map((d) => ({ title: d.title, reason: d.reason! }));
   const allReactionKeys = reactionKeysForTaste(
     lovedRefs.map((l) => l.ref),
     dislikedRefs.map((d) => d.ref),
     notes,
+    reasonSummaries,
   );
 
   let aiRefreshTriggered = false;
@@ -535,6 +555,7 @@ export async function computeRecommendations(input: RecommendInput): Promise<Rec
       loved: lovedBundles.map(toSummary),
       disliked: dislikedBundles.map(toSummary),
       notes,
+      reasons: reasonSummaries,
       allReactionKeys,
       excludedRefs: input.excludedRefs,
       excludedNames: input.excludedNames,
@@ -559,7 +580,7 @@ export async function computeRecommendations(input: RecommendInput): Promise<Rec
   if (input.extraCandidates) {
     for (const c of input.extraCandidates) candidateRefSet.add(`${c.type}:${c.id}`);
   }
-  const candidateDetails = new Map<string, Pick<SeedProfile, 'castIds' | 'directorIds' | 'keywords'>>();
+  const candidateDetails = new Map<string, Pick<SeedProfile, 'castIds' | 'directorIds' | 'keywords' | 'runtimeMinutes'>>();
   const now = input.cache.nowFn();
   for (const ref of candidateRefSet) {
     const timed = input.cache.seedMemory.get(ref);
@@ -568,6 +589,7 @@ export async function computeRecommendations(input: RecommendInput): Promise<Rec
         castIds: timed.value.castIds,
         directorIds: timed.value.directorIds,
         keywords: timed.value.keywords,
+        runtimeMinutes: timed.value.runtimeMinutes ?? null,
       });
     }
   }

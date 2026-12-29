@@ -1,5 +1,6 @@
 import {
   EXCLUDED_GENRE_ID_SET,
+  genreIdsForType,
   isChildrensAnimatedTitle,
   matchedChildrensFranchise,
   normalizeExclusionName,
@@ -67,7 +68,7 @@ export type ScoreInput = {
   directorWorks: readonly DirectorWorkGroup[];
   aiPlan: AiTastePlan | null;
   getCachedVibes?: (type: MediaType, id: number) => TitleVibes | null;
-  candidateDetails?: ReadonlyMap<string, Pick<SeedProfile, 'castIds' | 'directorIds' | 'keywords'>>;
+  candidateDetails?: ReadonlyMap<string, Pick<SeedProfile, 'castIds' | 'directorIds' | 'keywords' | 'runtimeMinutes'>>;
   avoidedGenreIds?: ReadonlySet<number>;
   explicitLanguages?: ReadonlySet<string>;
   explicitGenres?: ReadonlySet<number>;
@@ -101,6 +102,45 @@ function isExcludedByGenreOrKids(card: TitleCard, input: ScoreInput): boolean {
     return true;
   }
   return false;
+}
+
+function reasonHasTraits(d: SeedProfile): boolean {
+  const t = d.reasonTraits;
+  return Boolean(t && !t.unrelated && (t.vibes.length > 0 || t.keywords.length > 0 || t.pace || t.runtime));
+}
+
+/** How much of a disliked seed's blanket penalty survives its user's reason. */
+function reasonFactor(d: SeedProfile): number {
+  const t = d.reasonTraits;
+  if (!t) return 1;
+  if (t.unrelated || !reasonHasTraits(d)) return 0.15;
+  if (
+    t.genreExempt.length > 0 &&
+    t.genreExempt.some((gid) => (genreIdsForType(gid, d.type) ?? []).some((g) => d.genreIds.includes(g)))
+  ) {
+    return 0.35;
+  }
+  return 0.6;
+}
+
+function vibeStrengthFor(tag: TitleVibes | null | undefined, vibeId: string): number {
+  if (!tag) return 0;
+  if (tag.lead === vibeId) return 1;
+  return tag.supporting.find((s) => s.id === vibeId)?.strength ?? 0;
+}
+
+const REASON_VIBE_WEIGHT = 2;
+const REASON_VIBE_CAP = 4;
+const PACE_VIBE = { slow: 'slow-burn', fast: 'adrenaline' } as const;
+const PACE_STRENGTH = 0.8;
+
+/** How strongly a title has the traits the user complained about (0 to 1). */
+function reasonVibeMatch(tag: TitleVibes, traits: NonNullable<SeedProfile['reasonTraits']>): number {
+  if (traits.unrelated) return 0;
+  let match = 0;
+  for (const tv of traits.vibes) match = Math.max(match, vibeStrengthFor(tag, tv.id) * tv.strength);
+  if (traits.pace) match = Math.max(match, vibeStrengthFor(tag, PACE_VIBE[traits.pace]) * PACE_STRENGTH);
+  return match;
 }
 
 /**
@@ -159,6 +199,7 @@ export function scoreCandidates(input: ScoreInput): ScoreResult {
     }
   }
   for (const d of disliked) {
+    if (d.reasonTraits && !reasonHasTraits(d)) continue;
     for (const pid of d.directorIds) {
       directorToDislikedCount.set(pid, (directorToDislikedCount.get(pid) ?? 0) + 1);
     }
@@ -169,7 +210,7 @@ export function scoreCandidates(input: ScoreInput): ScoreResult {
     for (const [lang, w] of langTotals) languageShare.set(lang, w / langWeightSum);
   }
   const tvRatio = totalTypeWeight > 0 ? tvWeight / totalTypeWeight : 0.4;
-  const dislikeClusters = buildDislikeClusters(loved, disliked);
+  const dislikeClusters = buildDislikeClusters(loved, disliked.filter((d) => reasonHasTraits(d) || !d.reasonTraits));
 
   // Soft-avoid keywords derived by the AI plan from the user's written dislike notes (Finding 1).
   const softAvoidTerms = (aiPlan?.softAvoidKeywords ?? [])
@@ -275,17 +316,18 @@ export function scoreCandidates(input: ScoreInput): ScoreResult {
   const dislikeRec2 = new Map<string, number>();
   const dislikeSim = new Map<string, number>();
   for (const d of disliked) {
+    const factor = reasonFactor(d);
     d.recPage1.forEach((card, rank) => {
       const ref = `${card.type}:${card.id}`;
-      dislikeRec1.set(ref, (dislikeRec1.get(ref) ?? 0) + (1 - 0.025 * Math.min(rank, 19)) * d.recencyWeight);
+      dislikeRec1.set(ref, (dislikeRec1.get(ref) ?? 0) + (1 - 0.025 * Math.min(rank, 19)) * d.recencyWeight * factor);
     });
     d.recPage2.forEach((card, rank) => {
       const ref = `${card.type}:${card.id}`;
-      dislikeRec2.set(ref, (dislikeRec2.get(ref) ?? 0) + 0.55 * (1 - 0.025 * Math.min(rank, 19)) * d.recencyWeight);
+      dislikeRec2.set(ref, (dislikeRec2.get(ref) ?? 0) + 0.55 * (1 - 0.025 * Math.min(rank, 19)) * d.recencyWeight * factor);
     });
     d.similar.forEach((card, rank) => {
       const ref = `${card.type}:${card.id}`;
-      dislikeSim.set(ref, (dislikeSim.get(ref) ?? 0) + 0.35 * (1 - 0.025 * Math.min(rank, 19)) * d.recencyWeight);
+      dislikeSim.set(ref, (dislikeSim.get(ref) ?? 0) + 0.35 * (1 - 0.025 * Math.min(rank, 19)) * d.recencyWeight * factor);
     });
   }
 
@@ -540,12 +582,20 @@ export function scoreCandidates(input: ScoreInput): ScoreResult {
     if (ds > 0) dislike += Math.min(2.2, ds * 1.4);
     if (candVibes) {
       let maxDisVibe = 0;
+      let reasonVibePenalty = 0;
       for (const d of disliked) {
+        if (d.reasonTraits) {
+          // With an interpreted reason, only the complained-about traits count.
+          reasonVibePenalty += reasonVibeMatch(candVibes, d.reasonTraits) * REASON_VIBE_WEIGHT;
+          continue;
+        }
         if (!d.vibes) continue;
         const sim = vibeSimilarity(candVibes, d.vibes);
         if (sim > maxDisVibe) maxDisVibe = sim;
       }
       if (maxDisVibe >= 0.6) dislike += maxDisVibe * 1.8;
+      // Several reasons naming the same trait add up, but never become a ban.
+      dislike += Math.min(REASON_VIBE_CAP, reasonVibePenalty);
     }
     if (candDetails) {
       for (const pid of candDetails.directorIds) {
@@ -564,6 +614,39 @@ export function scoreCandidates(input: ScoreInput): ScoreResult {
         // Soft nudge only (never bans a loved-style crime show like The Family Man).
         if (softHits > 0) dislike += Math.min(1.8, softHits * 0.8);
       }
+      // Reason-keyword penalty: titles whose keywords match what the user
+      // complained about in a titled reason (several reasons add up).
+      let reasonKeywordPenalty = 0;
+      for (const d of disliked) {
+        const terms = d.reasonTraits?.keywords ?? [];
+        if (terms.length === 0) continue;
+        let hits = 0;
+        for (const kw of candDetails.keywords) {
+          const lk = kw.toLowerCase();
+          if (terms.some((term) => lk.includes(term))) hits += 1;
+        }
+        reasonKeywordPenalty += Math.min(1.8, hits * 0.9);
+      }
+      dislike += Math.min(3.5, reasonKeywordPenalty);
+    }
+
+    // Runtime trait: use the already-cached runtime when present; when it
+    // is unknown, fold "too long" into pace via the candidate's slow-burn vibe.
+    {
+      let runtimePenalty = 0;
+      for (const d of disliked) {
+        const rt = d.reasonTraits;
+        if (!rt?.runtime) continue;
+        const minutes = candDetails?.runtimeMinutes;
+        if (typeof minutes === 'number' && minutes > 0) {
+          const long = card.type === 'movie' ? minutes >= 150 : minutes >= 65;
+          const short = card.type === 'movie' ? minutes <= 85 : minutes <= 35;
+          if ((rt.runtime === 'long' && long) || (rt.runtime === 'short' && short)) runtimePenalty += 1.2;
+        } else if (rt.runtime === 'long' && candVibes) {
+          runtimePenalty += vibeStrengthFor(candVibes, 'slow-burn') * 0.8;
+        }
+      }
+      dislike += Math.min(2.4, runtimePenalty);
     }
 
     const cluster = clusterPenaltyForCard(card, candDetails?.keywords ?? [], dislikeClusters);
