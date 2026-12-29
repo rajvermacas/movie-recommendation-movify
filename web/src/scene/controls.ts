@@ -22,6 +22,7 @@ export type ControlsDeps = {
   onUserSpinAngle?: (angleAbsRad: number) => void;
 };
 
+const KEY_TWINS: Record<string, string> = { '+': '=', '=': '+', '-': '_', _: '-' };
 const ARROW_KEYS = new Set([
   'ArrowUp',
   'ArrowDown',
@@ -511,6 +512,12 @@ export class GlobeControls {
     this.noteInput();
   };
 
+  // Pinches over cards, the search box or the header zoom the globe too;
+  // otherwise the browser would zoom the whole page instead.
+  private onWindowWheel = (e: WheelEvent): void => {
+    if (e.ctrlKey && e.target !== this.deps.canvas) this.onWheel(e);
+  };
+
   private onGestureStart = (e: Event): void => {
     e.preventDefault();
     this.deps.skipIntro();
@@ -563,7 +570,10 @@ export class GlobeControls {
   };
 
   private onKeyUp = (e: KeyboardEvent): void => {
-    if (this.keysHeld.delete(e.key)) {
+    // Shift may be released first, so "+" can come back up as "=" (and "_" as "-").
+    const twin = KEY_TWINS[e.key];
+    const twinHeld = twin !== undefined && this.keysHeld.delete(twin);
+    if (this.keysHeld.delete(e.key) || twinHeld) {
       this.noteInput();
       if (this.deps.isReduced()) {
         this.velRot = 0;
@@ -586,9 +596,10 @@ export class GlobeControls {
     c.addEventListener('pointerleave', this.onPointerLeave);
     c.addEventListener('contextmenu', this.onContextMenu);
     c.addEventListener('wheel', this.onWheel, { passive: false });
-    c.addEventListener('gesturestart', this.onGestureStart, { passive: false });
-    c.addEventListener('gesturechange', this.onGestureChange, { passive: false });
-    c.addEventListener('gestureend', this.onGestureEnd, { passive: false });
+    window.addEventListener('wheel', this.onWindowWheel, { passive: false });
+    window.addEventListener('gesturestart', this.onGestureStart, { passive: false });
+    window.addEventListener('gesturechange', this.onGestureChange, { passive: false });
+    window.addEventListener('gestureend', this.onGestureEnd, { passive: false });
     c.addEventListener('touchmove', this.onTouchMove, { passive: false });
     document.addEventListener('keydown', this.onKeyDown);
     document.addEventListener('keyup', this.onKeyUp);
@@ -604,9 +615,10 @@ export class GlobeControls {
     c.removeEventListener('pointerleave', this.onPointerLeave);
     c.removeEventListener('contextmenu', this.onContextMenu);
     c.removeEventListener('wheel', this.onWheel);
-    c.removeEventListener('gesturestart', this.onGestureStart);
-    c.removeEventListener('gesturechange', this.onGestureChange);
-    c.removeEventListener('gestureend', this.onGestureEnd);
+    window.removeEventListener('wheel', this.onWindowWheel);
+    window.removeEventListener('gesturestart', this.onGestureStart);
+    window.removeEventListener('gesturechange', this.onGestureChange);
+    window.removeEventListener('gestureend', this.onGestureEnd);
     c.removeEventListener('touchmove', this.onTouchMove);
     document.removeEventListener('keydown', this.onKeyDown);
     document.removeEventListener('keyup', this.onKeyUp);
