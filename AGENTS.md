@@ -11,6 +11,7 @@ You are an expensive model, so be cost-conscious. Spend your tokens on understan
 | Job | Worker | Model ID and reasoning effort |
 | --- | --- | --- |
 | Implementation and any other delegated work | Hy4.1 Flash | `opencode-go/hy4-flash#high` |
+| Web research and reading websites | Hy4.1 Flash | `opencode-go/hy4-flash#high` |
 | Quick code review | Muse Ember 1.1 (extra high) | `opencode-go/muse-ember-1.1#xhigh` |
 | Full code review | DeepSeek V4.1 Flash | `opencode-go/deepseek-v4.1-flash#high` |
 | Running the whole app and live testing it | Muse Ember 1.1 | `opencode-go/muse-ember-1.1#high` |
@@ -37,6 +38,10 @@ agy --model gemini-helium-high --mode accept-edits --print-timeout 15m -p "<task
 Leave out `--mode accept-edits` for reviews and live tests. Never use `--dangerously-skip-permissions`.
 
 Workers start with no knowledge of your conversation. Every task must state the goal, the relevant files, constraints, what "done" means, and what to report back. To follow up with the same worker, add `--session <id>` (`--conversation <id>` for `agy`) rather than explaining everything again.
+
+### Web research
+
+Do not browse or search the web yourself; delegate it to Hy4.1 Flash through OpenCode. Ask for a short answer with source URLs, exact quotes for key claims, and a list of anything they could not open. Never put the user's personal details in the task.
 
 ### Keep workers moving
 
