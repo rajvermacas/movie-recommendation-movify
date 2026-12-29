@@ -1049,6 +1049,7 @@ export function createApp(deps: AppDeps): Hono {
             ratings,
             web,
             forYou: runForYou,
+            seedCardsForVibe: (vibe: import('./vibes.ts').VibeId) => seedCardsForVibe(vibeSeed, vibe),
             providerOptions: getReasoningProviderOptions(deps.config),
             getCachedSynopsis: (t, i) => synopsisService.getCached(t, i),
             getCachedVibes: (t, i) => vibesService.getCached(t, i),

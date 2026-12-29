@@ -320,6 +320,8 @@ export type DiscoverParams = {
   withoutGenres?: string | number | readonly (string | number)[];
   /** TMDB keyword ids, comma = AND / pipe = OR (same semantics as genres). */
   withKeywords?: string;
+  /** TMDB person ids (cast/crew), comma = AND / pipe = OR. */
+  withPeople?: string;
   originalLanguage?: string;
   yearFrom?: number;
   yearTo?: number;
@@ -710,6 +712,20 @@ export function normalizeDiscoverParams(params: DiscoverParams): NormalizedDisco
     );
   }
 
+  const normalizeIdList = (raw: string, field: string): string | undefined => {
+    if (/^-\d+/.test(raw) || /-\d+/.test(raw)) {
+      throw new InvalidTmdbParamsError(`Invalid ${field} "${raw.trim()}": ids must be positive integers.`, field);
+    }
+    const ids = [...new Set((raw.match(/\d+/g) ?? []).map(Number))];
+    if (ids.length === 0 || !/^[\d|,\s]+$/.test(raw) || ids.some((n) => n <= 0)) {
+      throw new InvalidTmdbParamsError(`Invalid ${field} "${raw.trim()}": use positive ids separated by "," (AND) or "|" (OR).`, field);
+    }
+    return ids.join(raw.includes('|') ? '|' : ',');
+  };
+  const withPeople =
+    params.withPeople !== undefined && String(params.withPeople).trim() !== ''
+      ? normalizeIdList(String(params.withPeople), 'withPeople')
+      : undefined;
   let withKeywords: string | undefined;
   if (params.withKeywords !== undefined && String(params.withKeywords).trim() !== '') {
     const rawKeywords = String(params.withKeywords);
@@ -736,6 +752,7 @@ export function normalizeDiscoverParams(params: DiscoverParams): NormalizedDisco
     withGenres: normalizeTmdbGenres(params.withGenres, type, 'withGenres'),
     withoutGenres: normalizeTmdbGenres(params.withoutGenres, type, 'withoutGenres'),
     withKeywords,
+    withPeople,
     originalLanguage: normalizeTmdbLanguage(params.originalLanguage),
     limit: params.limit === undefined ? undefined : Math.min(20, Math.max(1, Math.trunc(params.limit))),
     dateParamFrom,
@@ -1057,6 +1074,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
         with_genres: normalized.withGenres,
         without_genres: normalized.withoutGenres,
         with_keywords: normalized.withKeywords,
+        with_people: normalized.withPeople,
         with_original_language: normalized.originalLanguage,
         [`${dateField}.gte`]: normalized.dateParamFrom,
         [`${dateField}.lte`]: normalized.dateParamTo,
