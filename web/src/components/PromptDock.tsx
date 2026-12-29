@@ -7,6 +7,7 @@ type Props = {
   isPersonView: boolean;
   hasChatMessages: boolean;
   fallbackMode: boolean;
+  personalised: boolean | null;
   onDraftChange: (value: string) => void;
   onSubmit: (text: string) => void;
   onOpenChat: () => void;
@@ -23,6 +24,7 @@ export function PromptDock({
   isPersonView,
   hasChatMessages,
   fallbackMode,
+  personalised,
   onDraftChange,
   onSubmit,
   onOpenChat,
@@ -107,6 +109,13 @@ export function PromptDock({
           ? 'Flat view · select any title'
           : 'Swipe to spin, pinch to zoom, click a poster'}
       </div>
+      {personalised !== null && !statusLabel && (
+        <div className="taste-line">
+          {personalised
+            ? 'Picked for your taste'
+            : 'Love a few titles and this will learn your taste'}
+        </div>
+      )}
     </div>
   );
 }

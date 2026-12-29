@@ -1,10 +1,10 @@
-import type { ReactionKind, StageTitle } from '../types';
+import type { StageTitle, TitleReactionState } from '../types';
 import { itemPosterColors, toW342PosterUrl } from '../posterArt';
 
 type Props = {
   titles: StageTitle[];
   isVault: boolean;
-  reactions: Record<string, ReactionKind>;
+  reactions: Record<string, TitleReactionState>;
   onSelectTitle: (item: StageTitle) => void;
 };
 
@@ -23,7 +23,7 @@ export function FallbackGrid({ titles, isVault, reactions, onSelectTitle }: Prop
             <button
               key={item.key}
               type="button"
-              className={`flat-card${reaction === 'seen' ? ' dim' : ''}${reaction === 'not_for_me' ? ' gone' : ''}`}
+              className={`flat-card${reaction?.watched && !reaction?.loved && !reaction?.notForMe ? ' dim' : ''}${reaction?.notForMe ? ' gone' : ''}`}
               style={{
                 background: `radial-gradient(circle at 70% 24%, ${p.c2} 0%, transparent 50%), linear-gradient(160deg, ${p.mid}, ${p.deep} 82%)`,
               }}

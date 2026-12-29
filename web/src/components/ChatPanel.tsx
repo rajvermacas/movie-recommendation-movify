@@ -5,6 +5,7 @@ import { plainMemory, renderInlineMarkdown } from '../format';
 
 type Props = {
   open: boolean;
+  focusInputToken: number;
   messages: ChatMessage[];
   busy: boolean;
   draft: string;
@@ -48,6 +49,7 @@ function StepsBlock({ steps }: { steps: string[] }) {
 
 export function ChatPanel({
   open,
+  focusInputToken,
   messages,
   busy,
   draft,
@@ -64,13 +66,19 @@ export function ChatPanel({
   onRetry,
 }: Props) {
   const logRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const el = logRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-    }
+    if (el) el.scrollTop = el.scrollHeight;
   }, [messages, open]);
+
+  // Preserve keyboard focus when chat opens from the bottom prompt input (rweb.md #7)
+  useEffect(() => {
+    if (open && focusInputToken > 0) {
+      inputRef.current?.focus({ preventScroll: true });
+    }
+  }, [open, focusInputToken]);
 
   if (!open) return null;
 
@@ -111,7 +119,11 @@ export function ChatPanel({
           <div className="chat-empty">
             <p>Ask for a mood, a vibe, or something like a film you loved.</p>
             <div className="chat-suggestions">
-              {['Something like Dark, but less confusing', 'Underrated Korean thrillers', 'Warm cozy film tonight'].map((s) => (
+              {[
+                'Something like Dark, but less confusing',
+                'Underrated Korean thrillers',
+                'Warm cozy film tonight',
+              ].map((s) => (
                 <button
                   key={s}
                   type="button"
@@ -169,17 +181,25 @@ export function ChatPanel({
                   {msg.memories.map((entry) => {
                     if (msg.undoneMemoryIds[entry.id]) return null;
                     const label = plainMemory(entry);
+                    const memErr = msg.memoryErrors?.[entry.id];
                     return (
-                      <span className="remember-chip" key={entry.id}>
-                        <span>Remembered: {label}</span>
-                        <button
-                          type="button"
-                          aria-label={`Undo remembering ${label}`}
-                          onClick={() => onUndoMemory(msg.id, entry)}
-                        >
-                          Undo
-                        </button>
-                      </span>
+                      <div key={entry.id}>
+                        <span className="remember-chip">
+                          <span>Remembered: {label}</span>
+                          <button
+                            type="button"
+                            aria-label={`Undo remembering ${label}`}
+                            onClick={() => onUndoMemory(msg.id, entry)}
+                          >
+                            Undo
+                          </button>
+                        </span>
+                        {memErr && (
+                          <div className="chat-error" role="alert">
+                            <span>{memErr}</span>
+                          </div>
+                        )}
+                      </div>
                     );
                   })}
                   {msg.titles.length > 0 && (
@@ -242,6 +262,7 @@ export function ChatPanel({
           Ask Movify
         </label>
         <input
+          ref={inputRef}
           id="chat-query"
           type="text"
           value={draft}
@@ -250,7 +271,12 @@ export function ChatPanel({
           maxLength={4000}
           spellCheck={false}
         />
-        <button className="send-btn" type="submit" aria-label="Send message" disabled={busy || !draft.trim()}>
+        <button
+          className="send-btn"
+          type="submit"
+          aria-label="Send message"
+          disabled={busy || !draft.trim()}
+        >
           <svg
             viewBox="0 0 24 24"
             fill="none"

@@ -2,12 +2,17 @@ import type {
   AgentEvent,
   HealthResponse,
   HomeResponse,
+  LibraryItem,
   MediaType,
   MemoryChange,
   PersonDetails,
   ReactionKind,
+  ReactionMutationResponse,
+  SearchResult,
+  SynopsisResponse,
   TasteEntry,
   TitleDetailsResponse,
+  TitleReactionState,
   UIState,
 } from './types';
 
@@ -62,8 +67,32 @@ export async function fetchTitleDetails(
   return readJson<TitleDetailsResponse>(`/api/title/${encodeURIComponent(type)}/${id}`, { signal });
 }
 
+export async function fetchSynopsis(
+  type: MediaType,
+  id: number,
+  signal?: AbortSignal,
+): Promise<SynopsisResponse> {
+  return readJson<SynopsisResponse>(`/api/title/${encodeURIComponent(type)}/${id}/synopsis`, {
+    signal,
+  });
+}
+
 export async function fetchPerson(id: number, signal?: AbortSignal): Promise<PersonDetails> {
   return readJson<PersonDetails>(`/api/person/${id}`, { signal });
+}
+
+export async function fetchSearch(
+  query: string,
+  signal?: AbortSignal,
+): Promise<{ results: SearchResult[] }> {
+  return readJson<{ results: SearchResult[] }>(
+    `/api/search?q=${encodeURIComponent(query)}`,
+    { signal },
+  );
+}
+
+export async function fetchLibrary(signal?: AbortSignal): Promise<{ items: LibraryItem[] }> {
+  return readJson<{ items: LibraryItem[] }>('/api/library', { signal });
 }
 
 export async function fetchTaste(signal?: AbortSignal): Promise<{ entries: TasteEntry[] }> {
@@ -83,9 +112,21 @@ export async function postReaction(payload: {
   id: number;
   title: string;
   reaction: ReactionKind;
-}): Promise<MemoryChange> {
-  return readJson<MemoryChange>('/api/reactions', {
+}): Promise<ReactionMutationResponse> {
+  return readJson<ReactionMutationResponse>('/api/reactions', {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteReaction(payload: {
+  type: MediaType;
+  id: number;
+  reaction?: ReactionKind;
+}): Promise<TitleReactionState> {
+  return readJson<TitleReactionState>('/api/reactions', {
+    method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });

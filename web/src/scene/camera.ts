@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import type { CardRecord, LayoutMetrics } from './types';
+import { CAM_DIR_X, CAM_DIR_Y, CAM_DIR_Z } from './types';
 
 export class CameraRig {
   readonly camera: THREE.PerspectiveCamera;
   private desiredCam = new THREE.Vector3();
   private desiredLook = new THREE.Vector3(0, 0.55, 0);
   private camLook = new THREE.Vector3(0, 0.55, 0);
-  private camDirVec = new THREE.Vector3(0, 0.184, 0.983).normalize();
+  private camDirVec = new THREE.Vector3(CAM_DIR_X, CAM_DIR_Y, CAM_DIR_Z).normalize();
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(46, aspect, 0.1, 140);

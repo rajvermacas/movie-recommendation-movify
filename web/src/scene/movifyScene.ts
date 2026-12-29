@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { ReactionKind, StageTitle } from '../types';
+import type { StageTitle, TitleReactionState } from '../types';
 import { moodController } from '../moods';
 import { createAtmosphere } from './atmosphere';
 import type { Atmosphere } from './atmosphere';
@@ -62,7 +62,7 @@ export class MovifyScene {
   private selectedKey: string | null = null;
   private highlightKey: string | null = null;
   private chatOpen = false;
-  private reactions: Record<string, ReactionKind> = {};
+  private reactions: Record<string, TitleReactionState> = {};
   private lastFocusToken = 0;
 
   private reduced: MediaQueryList;
@@ -153,10 +153,9 @@ export class MovifyScene {
         });
         return {
           mode: this.mode,
-          ringRot: Number(this.controls.ringRot.toFixed(4)),
-          targetRingRot: Number(this.controls.targetRingRot.toFixed(4)),
-          globePitch: Number(this.controls.globePitch.toFixed(4)),
-          targetGlobePitch: Number(this.controls.targetGlobePitch.toFixed(4)),
+          quat: this.controls.globeQuat.toArray().map((n) => Number(n.toFixed(4))),
+          totalYaw: Number(this.controls.totalYaw.toFixed(4)),
+          totalPitch: Number(this.controls.totalPitch.toFixed(4)),
           dist: Number(this.controls.dist.toFixed(3)),
           targetDist: Number(this.controls.targetDist.toFixed(3)),
           freeCenterX:
@@ -203,9 +202,8 @@ export class MovifyScene {
       if (modeChanged || shouldFocusFirst) {
         this.splash = 1;
       }
-      if (shouldFocusFirst && next.titles.length > 0) {
-        const offset = next.titles.length <= 5 ? 0 : Math.PI / 8;
-        this.controls.focusAngle(offset);
+      if (shouldFocusFirst && next.titles.length > 0 && next.titles.length <= 5) {
+        this.controls.resetFront();
       }
       if (!next.selectedKey) {
         this.controls.panelFocus = false;

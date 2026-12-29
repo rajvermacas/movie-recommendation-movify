@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { StageTitle } from '../types';
 import type { CardRecord, LayoutMetrics } from './types';
-import { PITCH_MAX } from './types';
+import { CAM_DIR_X, CAM_DIR_Y, CAM_DIR_Z } from './types';
 
 export type ControlsDeps = {
   canvas: HTMLCanvasElement;
@@ -30,15 +30,22 @@ const ARROW_KEYS = new Set([
   '_',
 ]);
 
+// Exact orthonormal camera screen axes (fixed slight elevation, zero roll)
+const SCREEN_RIGHT = new THREE.Vector3(1, 0, 0);
+const CAM_DIR = new THREE.Vector3(CAM_DIR_X, CAM_DIR_Y, CAM_DIR_Z).normalize();
+const SCREEN_UP = new THREE.Vector3().crossVectors(CAM_DIR, SCREEN_RIGHT).normalize();
+const IDENTITY_QUAT = new THREE.Quaternion();
+
+/**
+ * Infinite quaternion-based globe controls. Every horizontal/vertical input
+ * premultiplies about the fixed camera screen axes so the front of the globe
+ * always follows the fingers in every orientation with zero pole flip or limit.
+ */
 export class GlobeControls {
-  ringRot = 0;
-  targetRingRot = 0;
-  dist = 19.5;
-  targetDist = 19.5;
-  globePitch = 0;
-  targetGlobePitch = 0;
-  pitchVel = 0;
   globeQuat = new THREE.Quaternion();
+  targetQuat = new THREE.Quaternion();
+  dist = 25;
+  targetDist = 25;
   panelFocus = false;
 
   pointerStrength = 0;
@@ -46,7 +53,10 @@ export class GlobeControls {
   pointerInside = false;
   hoveredKey: string | null = null;
 
-  private globeEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  // Cumulative counters for telemetry/debugging
+  totalYaw = 0;
+  totalPitch = 0;
+
   private velRot = 0;
   private velPitch = 0;
   private velDist = 0;
@@ -72,6 +82,10 @@ export class GlobeControls {
   private pinchStartTargetDist = 0;
   private pointerMoved = false;
 
+  private qH = new THREE.Quaternion();
+  private qV = new THREE.Quaternion();
+  private qDelta = new THREE.Quaternion();
+  private tmpFrom = new THREE.Vector3();
   private raycaster = new THREE.Raycaster();
   private pickVec = new THREE.Vector2();
   private hits: THREE.Intersection[] = [];
@@ -80,6 +94,20 @@ export class GlobeControls {
   constructor(deps: ControlsDeps) {
     this.deps = deps;
     this.bind();
+  }
+
+  private applyScreenDelta(dYaw: number, dPitch: number): void {
+    if (dYaw !== 0) {
+      this.qH.setFromAxisAngle(SCREEN_UP, dYaw);
+      this.targetQuat.premultiply(this.qH);
+      this.totalYaw += dYaw;
+    }
+    if (dPitch !== 0) {
+      this.qV.setFromAxisAngle(SCREEN_RIGHT, dPitch);
+      this.targetQuat.premultiply(this.qV);
+      this.totalPitch += dPitch;
+    }
+    this.targetQuat.normalize();
   }
 
   private clampDist(v: number): number {
@@ -118,25 +146,22 @@ export class GlobeControls {
     );
   }
 
+  /** Rotate target orientation by the shortest arc so `rec` faces the camera. */
   focusCard(rec: CardRecord): void {
     this.panelFocus = true;
-    const p = rec.mesh.position;
-    this.targetRingRot =
-      this.ringRot -
-      Math.atan2(p.x, p.z * Math.cos(this.globePitch) - p.y * Math.sin(this.globePitch));
-    this.targetGlobePitch = 0;
+    const base = rec.vaultLocalPos ?? rec.localPos;
+    if (base.lengthSq() < 1e-6) return;
+    this.tmpFrom.copy(base).normalize().applyQuaternion(this.targetQuat).normalize();
+    this.qDelta.setFromUnitVectors(this.tmpFrom, CAM_DIR);
+    this.targetQuat.premultiply(this.qDelta).normalize();
     this.velRot = 0;
     this.velPitch = 0;
   }
 
-  focusAngle(offset: number): void {
-    const delta = Math.atan2(
-      Math.sin(-offset - this.targetRingRot),
-      Math.cos(-offset - this.targetRingRot),
-    );
-    this.targetRingRot += delta;
+  resetFront(): void {
+    this.targetQuat.identity();
     this.velRot = 0;
-    this.targetGlobePitch = 0;
+    this.velPitch = 0;
   }
 
   private updatePointer(e: PointerEvent): void {
@@ -185,18 +210,12 @@ export class GlobeControls {
       this.velRot += (wantRotVel - this.velRot) * kk;
       this.velPitch += (wantPitchVel - this.velPitch) * kk;
       this.velDist += (wantDistVel - this.velDist) * kk;
-      this.targetRingRot += this.velRot * realDt;
-      this.targetGlobePitch = Math.max(
-        -PITCH_MAX,
-        Math.min(PITCH_MAX, this.targetGlobePitch + this.velPitch * realDt),
-      );
+      this.applyScreenDelta(this.velRot * realDt, this.velPitch * realDt);
       this.targetDist = this.clampDist(this.targetDist + this.velDist * realDt);
     } else if (!this.dragging && !this.pinching && nowMs - this.lastInputAt > 120) {
-      this.targetRingRot += this.velRot * realDt;
-      this.targetGlobePitch = Math.max(
-        -PITCH_MAX,
-        Math.min(PITCH_MAX, this.targetGlobePitch + this.velPitch * realDt),
-      );
+      if (this.velRot !== 0 || this.velPitch !== 0) {
+        this.applyScreenDelta(this.velRot * realDt, this.velPitch * realDt);
+      }
       this.targetDist = this.clampDist(this.targetDist + this.velDist * realDt);
       const decay = Math.exp(-2.4 * realDt);
       this.velRot *= decay;
@@ -209,39 +228,21 @@ export class GlobeControls {
 
     const idle = !this.dragging && !this.pinching && !keysActive && nowMs - this.lastInputAt > 3000;
     const smallSet = this.deps.isSmallSet();
-    if (idle && !panelOpen) {
-      this.targetGlobePitch += (0 - this.targetGlobePitch) * (1 - Math.exp(-1.1 * realDt));
-      if (smallSet) {
-        // Keep 1-5 title sets front-facing gently when idle instead of orbiting offscreen
-        const shortest = Math.atan2(
-          Math.sin(0 - this.targetRingRot),
-          Math.cos(0 - this.targetRingRot),
-        );
-        this.targetRingRot += shortest * (1 - Math.exp(-1.1 * realDt));
-      }
+    if (idle && !panelOpen && smallSet) {
+      // Keep 1-5 title sets front-facing gently when idle instead of leaving them behind the orb
+      this.targetQuat.slerp(IDENTITY_QUAT, 1 - Math.exp(-1.1 * realDt)).normalize();
     }
+    // No vertical spring back to level for globes: stays where user left it; auto-spin turns about screen UP
     const canAuto = !reduced && !smallSet && !this.hoveredKey && idle && !panelOpen;
     this.autoBlend +=
       ((canAuto ? 1 : 0) - this.autoBlend) * (1 - Math.exp(-(canAuto ? 1.1 : 6) * realDt));
     if (this.autoBlend > 0.001) {
-      this.targetRingRot += 0.07 * this.autoBlend * realDt;
+      this.applyScreenDelta(0.07 * this.autoBlend * realDt, 0);
     }
 
-    this.ringRot += (this.targetRingRot - this.ringRot) * (1 - Math.exp(-9 * realDt));
+    const kQuat = 1 - Math.exp(-(reduced ? 22 : 10) * realDt);
+    this.globeQuat.slerp(this.targetQuat, kQuat).normalize();
     this.dist += (this.targetDist - this.dist) * (1 - Math.exp(-6.5 * realDt));
-
-    const pdt = Math.min(realDt, 0.033);
-    this.pitchVel += ((this.targetGlobePitch - this.globePitch) * 120 - this.pitchVel * 22) * pdt;
-    this.globePitch += this.pitchVel * pdt;
-    if (this.globePitch > PITCH_MAX) {
-      this.globePitch = PITCH_MAX;
-      this.pitchVel = 0;
-    }
-    if (this.globePitch < -PITCH_MAX) {
-      this.globePitch = -PITCH_MAX;
-      this.pitchVel = 0;
-    }
-    this.globeQuat.setFromEuler(this.globeEuler.set(this.globePitch, this.ringRot, 0));
 
     this.pointerStrength +=
       (this.pointerTargetStrength - this.pointerStrength) * (1 - Math.exp(-4 * dt));
@@ -266,6 +267,7 @@ export class GlobeControls {
   }
 
   private onPointerDown = (e: PointerEvent): void => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     this.deps.skipIntro();
     this.noteInput();
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -330,11 +332,7 @@ export class GlobeControls {
     const dtEv = Math.max(0.008, ((e.timeStamp || performance.now()) - this.lastMoveT) / 1000);
     const dYaw = dx * 0.0052;
     const dPitch = dy * 0.0052;
-    this.targetRingRot += dYaw;
-    this.targetGlobePitch = Math.max(
-      -PITCH_MAX,
-      Math.min(PITCH_MAX, this.targetGlobePitch + dPitch),
-    );
+    this.applyScreenDelta(dYaw, dPitch);
     this.velRot = this.velRot * 0.65 + Math.max(-3.5, Math.min(3.5, dYaw / dtEv)) * 0.35;
     this.velPitch = this.velPitch * 0.65 + Math.max(-3, Math.min(3, dPitch / dtEv)) * 0.35;
     this.releasePanelFocus();
@@ -343,6 +341,7 @@ export class GlobeControls {
   };
 
   private endPointer(e: PointerEvent, cancelled: boolean): void {
+    if (!this.pointers.has(e.pointerId)) return;
     this.pointers.delete(e.pointerId);
     if (this.pointers.size < 2) {
       this.pinching = false;
@@ -388,6 +387,9 @@ export class GlobeControls {
     this.hoveredKey = null;
     this.deps.canvas.classList.remove('pointing');
   };
+  private onContextMenu = (e: MouseEvent): void => {
+    e.preventDefault();
+  };
 
   private onWheel = (e: WheelEvent): void => {
     e.preventDefault();
@@ -400,13 +402,8 @@ export class GlobeControls {
       this.targetDist = this.clampDist(this.targetDist + dDist);
       this.velDist = 0;
     } else {
-      const dYaw = -dx * 0.0022;
-      const dPitch = -dy * 0.0022;
-      this.targetRingRot += dYaw;
-      this.targetGlobePitch = Math.max(
-        -PITCH_MAX,
-        Math.min(PITCH_MAX, this.targetGlobePitch + dPitch),
-      );
+      // Exact mockup sensitivity; no own inertia on wheel
+      this.applyScreenDelta(-dx * 0.0022, -dy * 0.0022);
       this.velRot = 0;
       this.velPitch = 0;
     }
@@ -442,6 +439,7 @@ export class GlobeControls {
 
   private onKeyDown = (e: KeyboardEvent): void => {
     if (!ARROW_KEYS.has(e.key)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return; // preserve browser zoom/nav shortcuts
     if (this.isTextFocused()) return;
     const scroller = this.deps.getScrollContainer();
     if (
@@ -486,6 +484,7 @@ export class GlobeControls {
     c.addEventListener('pointerup', this.onPointerUp);
     c.addEventListener('pointercancel', this.onPointerCancel);
     c.addEventListener('pointerleave', this.onPointerLeave);
+    c.addEventListener('contextmenu', this.onContextMenu);
     c.addEventListener('wheel', this.onWheel, { passive: false });
     c.addEventListener('gesturestart', this.onGestureStart, { passive: false });
     c.addEventListener('gesturechange', this.onGestureChange, { passive: false });
@@ -503,6 +502,7 @@ export class GlobeControls {
     c.removeEventListener('pointerup', this.onPointerUp);
     c.removeEventListener('pointercancel', this.onPointerCancel);
     c.removeEventListener('pointerleave', this.onPointerLeave);
+    c.removeEventListener('contextmenu', this.onContextMenu);
     c.removeEventListener('wheel', this.onWheel);
     c.removeEventListener('gesturestart', this.onGestureStart);
     c.removeEventListener('gesturechange', this.onGestureChange);

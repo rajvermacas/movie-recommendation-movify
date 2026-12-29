@@ -72,10 +72,16 @@ export type TitleDetailsResponse = TitleCard & {
   cast: CastMember[];
   directors: CrewMember[];
   watchProvidersIN: WatchProvidersIN;
+  synopsis?: string | null;
   mood?: MoodName;
   ratings?: RatingsResult | null;
   externalRatings?: RatingsResult | null;
   ratingsError?: string;
+};
+
+export type SynopsisResponse = {
+  synopsis: string;
+  source: 'ai' | 'fallback';
 };
 
 export type PersonCredit = {
@@ -131,7 +137,43 @@ export type MemoryChange = {
   removedCount?: number;
 };
 
+export type OpinionKind = 'loved' | 'not_for_me';
 export type ReactionKind = 'loved' | 'not_for_me' | 'seen';
+
+export type TitleReactionState = {
+  loved: boolean;
+  notForMe: boolean;
+  watched: boolean;
+};
+
+export type ReactionMutationResponse = MemoryChange & TitleReactionState;
+
+export type SearchResult = {
+  type: MediaType;
+  id: number;
+  title: string;
+  year: string | null;
+  posterUrl: string | null;
+  rating: number | null;
+  loved: boolean;
+  notForMe: boolean;
+  watched: boolean;
+};
+
+export type LibraryItem = {
+  type: MediaType | null;
+  id: number | null;
+  title: string;
+  year: string | null;
+  posterUrl: string | null;
+  loved: boolean;
+  notForMe: boolean;
+  watched: boolean;
+  updatedAt: number;
+  entryIds: string[];
+};
+
+export type LibraryTab = 'loved' | 'not_for_me' | 'watched' | 'taste';
 
 export type ShownTitle = TitleCard & { reason: string };
 
@@ -191,9 +233,10 @@ export type ReactionUndoItem = {
   type: MediaType;
   id: number;
   title: string;
-  kind: ReactionKind;
-  prevKind: ReactionKind | null;
-  entryId: string | null;
+  prevState: TitleReactionState;
+  prevSeenOnly: boolean;
+  newState: TitleReactionState;
+  createdEntryId: string | null;
 };
 
 export type ChatMessage = {
@@ -205,6 +248,7 @@ export type ChatMessage = {
   suggestions: string[];
   memories: TasteEntry[];
   undoneMemoryIds: Record<string, boolean>;
+  memoryErrors: Record<string, string>;
   error?: string;
   retryText?: string;
   working?: boolean;

@@ -1,5 +1,5 @@
 import type * as THREE from 'three';
-import type { ReactionKind, StageTitle } from '../types';
+import type { StageTitle, TitleReactionState } from '../types';
 
 export type VaultBadgePos = {
   key: string;
@@ -25,7 +25,7 @@ export type SceneUpdateState = {
   selectedKey: string | null;
   highlightKey: string | null;
   chatOpen: boolean;
-  reactions: Record<string, ReactionKind>;
+  reactions: Record<string, TitleReactionState>;
   subsetFocusToken?: number;
 };
 
@@ -72,4 +72,7 @@ export type LayoutMetrics = {
 
 export const CARD_W = 1.62;
 export const CARD_H = 2.43;
-export const PITCH_MAX = (65 * Math.PI) / 180;
+// Fixed camera elevation direction, matching CameraRig (zero roll)
+export const CAM_DIR_X = 0;
+export const CAM_DIR_Y = 0.184;
+export const CAM_DIR_Z = 0.983;

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { MoodSample } from '../moods';
-import type { ReactionKind, StageTitle } from '../types';
+import type { StageTitle, TitleReactionState } from '../types';
 import { paintPosterImage, paintPosterPlaceholder, seeded, toW342PosterUrl } from '../posterArt';
 import { PosterLoader } from './posterLoader';
 import { assignCardPosition } from './layout';
@@ -230,7 +230,7 @@ export class PosterCardManager {
     spread: number;
     compY: number;
     globeQuat: THREE.Quaternion;
-    reactions: Record<string, ReactionKind>;
+    reactions: Record<string, TitleReactionState>;
     selectedKey: string | null;
   }): void {
     const isVault = params.mode === 'vault';
@@ -244,7 +244,7 @@ export class PosterCardManager {
 
       c.targetPos.set(
         this.scratch.x,
-        params.compY + this.scratch.y * 0.44 + bob,
+        params.compY + this.scratch.y * 0.48 + bob,
         this.scratch.z,
       );
       const aHoriz = Math.atan2(this.scratch2.x, this.scratch2.z);
@@ -254,14 +254,14 @@ export class PosterCardManager {
       let scaleMult = isVault ? 1.14 : 1;
 
       const r = params.reactions[c.key];
-      if (r === 'loved') {
+      if (r?.loved) {
         scaleMult *= 1.06;
         op = Math.max(op, 0.96);
         haze *= 0.4;
-      } else if (r === 'seen') {
-        op *= 0.48;
-      } else if (r === 'not_for_me') {
-        op = c.key === params.selectedKey ? 0.95 : 0.08;
+      } else if (r?.notForMe) {
+        op = c.key === params.selectedKey ? 0.95 : 0.14;
+      } else if (r?.watched) {
+        op *= 0.56;
       }
 
       if (params.selectedKey === c.key) {
@@ -296,7 +296,7 @@ export class PosterCardManager {
     hoveredKey: string | null;
     highlightKey: string | null;
     pointerSmooth: THREE.Vector2;
-    reactions: Record<string, ReactionKind>;
+    reactions: Record<string, TitleReactionState>;
     mood: MoodSample;
   }): void {
     const kPos = 1 - Math.exp(-5.5 * params.realDt);
@@ -339,9 +339,10 @@ export class PosterCardManager {
 
       const rr = params.reactions[c.key];
       const bright = 1 + c.haze * 0.3 * (1 - c.hover);
-      if (rr === 'seen') c.material.color.setRGB(0.78 * bright, 0.83 * bright, 0.95 * bright);
-      else if (rr === 'loved') c.material.color.setRGB(1 * bright, 0.97 * bright, 1 * bright);
-      else {
+      if (rr?.loved) c.material.color.setRGB(1 * bright, 0.97 * bright, 1 * bright);
+      else if (rr?.watched && !rr?.notForMe) {
+        c.material.color.setRGB(0.78 * bright, 0.83 * bright, 0.95 * bright);
+      } else {
         const hz = c.haze * 0.65;
         c.material.color.setRGB(
           bright * (1 - hz) + params.mood.colors.haze[0] * bright * hz,

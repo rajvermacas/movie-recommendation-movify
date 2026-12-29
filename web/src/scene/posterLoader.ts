@@ -13,17 +13,22 @@ type QueueItem = {
   resolve: (result: PosterLoadResult) => void;
 };
 
+type ActiveEntry = {
+  img: HTMLImageElement;
+  finish: (result: PosterLoadResult) => void;
+};
+
 /**
  * Lazy poster loader with bounded concurrency (max 4 requests in flight),
- * TMDB w342 sizing, priority ordering (front posters first), and cancellation.
+ * TMDB w342 sizing, priority ordering (front posters first), and safe cancellation.
  */
 export class PosterLoader {
   private readonly maxConcurrent: number;
-  private inFlight = 0;
   private queue: QueueItem[] = [];
-  private activeImages = new Map<string, HTMLImageElement>();
+  private active = new Map<string, ActiveEntry>();
   private failedUrls = new Set<string>();
   private cache = new Map<string, HTMLImageElement>();
+  private disposed = false;
 
   constructor(maxConcurrent = 4) {
     this.maxConcurrent = maxConcurrent;
@@ -41,6 +46,7 @@ export class PosterLoader {
   }
 
   load(key: string, rawUrl: string | null | undefined, priority = 0): Promise<PosterLoadResult> {
+    if (this.disposed) return Promise.resolve({ status: 'aborted', url: '' });
     const url = toW342PosterUrl(rawUrl);
     if (!url) return Promise.resolve({ status: 'error', url: '' });
 
@@ -52,7 +58,7 @@ export class PosterLoader {
       return Promise.resolve({ status: 'error', url });
     }
 
-    // Remove stale queued item for the same key
+    // Cancel any existing queued or in-flight request for this key
     this.cancel(key);
 
     return new Promise<PosterLoadResult>((resolve) => {
@@ -71,12 +77,9 @@ export class PosterLoader {
     }
     this.queue = this.queue.filter((it) => !it.aborted);
 
-    const img = this.activeImages.get(key);
-    if (img) {
-      img.onload = null;
-      img.onerror = null;
-      img.src = '';
-      this.activeImages.delete(key);
+    const entry = this.active.get(key);
+    if (entry) {
+      entry.finish({ status: 'aborted', url: '' });
     }
   }
 
@@ -89,23 +92,23 @@ export class PosterLoader {
   }
 
   dispose(): void {
+    this.disposed = true;
     for (const item of this.queue) {
       item.aborted = true;
       item.resolve({ status: 'aborted', url: item.url });
     }
     this.queue = [];
-    for (const img of this.activeImages.values()) {
-      img.onload = null;
-      img.onerror = null;
-      img.src = '';
+    for (const entry of [...this.active.values()]) {
+      entry.finish({ status: 'aborted', url: '' });
     }
-    this.activeImages.clear();
+    this.active.clear();
     this.cache.clear();
     this.failedUrls.clear();
   }
 
   private pump(): void {
-    while (this.inFlight < this.maxConcurrent && this.queue.length > 0) {
+    if (this.disposed) return;
+    while (this.active.size < this.maxConcurrent && this.queue.length > 0) {
       this.queue.sort((a, b) => b.priority - a.priority);
       const item = this.queue.shift();
       if (!item || item.aborted) continue;
@@ -116,25 +119,30 @@ export class PosterLoader {
         continue;
       }
 
-      this.inFlight += 1;
       const img = new Image();
       img.crossOrigin = 'anonymous';
       img.decoding = 'async';
-      this.activeImages.set(item.key, img);
 
+      let settled = false;
       const finish = (result: PosterLoadResult) => {
-        if (this.activeImages.get(item.key) === img) {
-          this.activeImages.delete(item.key);
-        }
+        if (settled) return;
+        settled = true;
         img.onload = null;
         img.onerror = null;
-        this.inFlight = Math.max(0, this.inFlight - 1);
-        item.resolve(result);
+        if (result.status === 'aborted') {
+          img.src = '';
+        }
+        if (this.active.get(item.key)?.img === img) {
+          this.active.delete(item.key);
+        }
+        item.resolve(result.url ? result : { ...result, url: item.url });
         this.pump();
       };
 
+      this.active.set(item.key, { img, finish });
+
       img.onload = () => {
-        if (item.aborted) {
+        if (item.aborted || this.disposed) {
           finish({ status: 'aborted', url: item.url });
           return;
         }
@@ -148,7 +156,7 @@ export class PosterLoader {
       };
 
       img.onerror = () => {
-        if (item.aborted) {
+        if (item.aborted || this.disposed) {
           finish({ status: 'aborted', url: item.url });
           return;
         }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ReactionKind, StageTitle } from '../types';
+import type { StageTitle, TitleReactionState } from '../types';
 import { MovifyScene, hasWebGL } from '../scene/movifyScene';
 import type { SceneViewMode, VaultBadgePos } from '../scene/movifyScene';
 
@@ -9,7 +9,7 @@ type Props = {
   selectedKey: string | null;
   highlightKey: string | null;
   chatOpen: boolean;
-  reactions: Record<string, ReactionKind>;
+  reactions: Record<string, TitleReactionState>;
   subsetFocusToken: number;
   pulseToken: number;
   onSelectTitle: (item: StageTitle) => void;

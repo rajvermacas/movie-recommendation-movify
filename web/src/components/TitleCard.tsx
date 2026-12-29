@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   MoodName,
-  ReactionKind,
+  OpinionKind,
   StageTitle,
   TitleDetailsResponse,
+  TitleReactionState,
 } from '../types';
 import { MOODS } from '../moods';
 import { initialsFor, scoreAria, scoreCaption, scoreMax } from '../format';
+import { ReactionButtons } from './ReactionButtons';
 
 type PersonEntry = {
   id: number;
@@ -22,15 +24,18 @@ type Props = {
   details: TitleDetailsResponse | null;
   loading: boolean;
   error: string | null;
+  synopsis: string | null;
+  synopsisLoading: boolean;
+  synopsisError: string | null;
   mood: MoodName;
-  reaction: ReactionKind | null;
+  reaction: TitleReactionState;
   savingReaction: boolean;
   reactionError: string | null;
   scrollRef: React.RefObject<HTMLDivElement | null>;
   onClose: () => void;
   onRetry: () => void;
   onSelectPerson: (id: number, name: string, role: string) => void;
-  onReact: (kind: ReactionKind) => void;
+  onToggleOpinion: (kind: OpinionKind) => void;
 };
 
 function PortraitAvatar({
@@ -71,6 +76,9 @@ export function TitleCard({
   details,
   loading,
   error,
+  synopsis,
+  synopsisLoading,
+  synopsisError,
   mood,
   reaction,
   savingReaction,
@@ -79,8 +87,19 @@ export function TitleCard({
   onClose,
   onRetry,
   onSelectPerson,
-  onReact,
+  onToggleOpinion,
 }: Props) {
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const prevOpenRef = useRef(false);
+
+  // Move focus into the card on open so keyboard users land inside the dialog (rweb.md #8)
+  useEffect(() => {
+    if (open && !prevOpenRef.current) {
+      closeBtnRef.current?.focus({ preventScroll: true });
+    }
+    prevOpenRef.current = open;
+  }, [open]);
+
   const title = details?.title ?? stageItem?.title ?? '';
   const typeLabel = (details?.type ?? stageItem?.type) === 'tv' ? 'Series' : 'Film';
   const year = details?.year ?? stageItem?.year;
@@ -133,8 +152,8 @@ export function TitleCard({
   const hasBuy = Boolean(wp && wp.buy.length > 0);
   const hasAnyWatch = hasFlatrate || hasRent || hasBuy;
 
-  const overview = details?.overview || stageItem?.overview || '';
   const reason = stageItem?.reason;
+  const watchedOnly = reaction.watched && !reaction.loved && !reaction.notForMe;
 
   return (
     <aside
@@ -143,6 +162,7 @@ export function TitleCard({
       aria-modal="false"
       aria-labelledby="detailTitle"
       aria-hidden={!open}
+      inert={!open}
     >
       <div className="detail-scroll" ref={scrollRef}>
         <div className="detail-head">
@@ -150,11 +170,13 @@ export function TitleCard({
             <div className="eyebrow">{typeLabel}</div>
             <h2 id="detailTitle">{title}</h2>
             {metaLine && <div className="meta">{metaLine}</div>}
-            <div style={{ marginTop: 10 }}>
+            <div className="chips" style={{ marginTop: 10 }}>
               <span className="chip mood-chip">Mood: {MOODS[mood].label}</span>
+              {watchedOnly && <span className="watched-pill">Watched</span>}
             </div>
           </div>
           <button
+            ref={closeBtnRef}
             className="close-btn"
             type="button"
             aria-label="Close details"
@@ -172,16 +194,19 @@ export function TitleCard({
         )}
 
         <div>
-          <div className="section-label">Overview</div>
-          {loading && !overview ? (
+          <div className="section-label">About</div>
+          {loading || (synopsisLoading && !synopsis) ? (
             <div className="skeleton-lines" aria-busy="true">
+              <p className="extra-note">Writing a spoiler-free summary…</p>
               <div className="skeleton-bar" />
               <div className="skeleton-bar short" />
             </div>
-          ) : overview ? (
-            <p className="why-line">{overview}</p>
+          ) : synopsis ? (
+            <p className="why-line">{synopsis}</p>
+          ) : synopsisError ? (
+            <p className="extra-note">{synopsisError}</p>
           ) : (
-            <p className="extra-note">No overview available for this title.</p>
+            <p className="extra-note">No description available yet.</p>
           )}
         </div>
 
@@ -205,7 +230,10 @@ export function TitleCard({
             <div className="ratings">
               {scores.map((score) => {
                 const cap = scoreCaption(score);
-                const pct = Math.max(0, Math.min(100, Math.round((score.value / scoreMax(score.scale)) * 100)));
+                const pct = Math.max(
+                  0,
+                  Math.min(100, Math.round((score.value / scoreMax(score.scale)) * 100)),
+                );
                 return (
                   <div className="rating" key={score.source}>
                     <div className="rating-row">
@@ -227,7 +255,11 @@ export function TitleCard({
                   <span>TMDB</span>
                   <strong>{details.rating.toFixed(1)}/10</strong>
                 </div>
-                <div className="bar" role="img" aria-label={`TMDB ${details.rating.toFixed(1)} out of 10`}>
+                <div
+                  className="bar"
+                  role="img"
+                  aria-label={`TMDB ${details.rating.toFixed(1)} out of 10`}
+                >
                   <i style={{ width: `${Math.round((details.rating / 10) * 100)}%` }} />
                 </div>
               </div>
@@ -358,38 +390,12 @@ export function TitleCard({
         )}
       </div>
 
-      <div className="actions">
-        <button
-          className="action-btn"
-          type="button"
-          data-kind="loved"
-          aria-pressed={reaction === 'loved'}
-          disabled={savingReaction || !stageItem}
-          onClick={() => onReact('loved')}
-        >
-          Love it
-        </button>
-        <button
-          className="action-btn"
-          type="button"
-          data-kind="not_for_me"
-          aria-pressed={reaction === 'not_for_me'}
-          disabled={savingReaction || !stageItem}
-          onClick={() => onReact('not_for_me')}
-        >
-          Not for me
-        </button>
-        <button
-          className="action-btn"
-          type="button"
-          data-kind="seen"
-          aria-pressed={reaction === 'seen'}
-          disabled={savingReaction || !stageItem}
-          onClick={() => onReact('seen')}
-        >
-          Seen it
-        </button>
-      </div>
+      <ReactionButtons
+        state={reaction}
+        disabled={savingReaction || !stageItem}
+        titleLabel={title}
+        onToggle={onToggleOpinion}
+      />
     </aside>
   );
 }
