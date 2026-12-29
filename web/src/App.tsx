@@ -19,8 +19,8 @@ import {
   SPIN_PREVIOUS_BUTTON_MS,
   SPIN_PREVIOUS_SETS_KEPT,
 } from './spinRefresh';
-import { moodController, resolveMoodName } from './moods';
-import { paletteForVibe } from './vibePalette';
+import { inferMoodFromGenres, moodController, moodToTheme, resolveMoodName } from './moods';
+import { blend, resolveVibeDef, themeFor, type Theme } from './themes';
 import {
   categoryStateToken,
   type BecauseRef,
@@ -45,6 +45,8 @@ import { LibraryPanel } from './components/LibraryPanel';
 import { SearchPanel } from './components/SearchPanel';
 import { PromptDock } from './components/PromptDock';
 import { BrowseSheet } from './components/BrowseSheet';
+import { DebugDownload } from './components/DebugDownload';
+import { logDebug } from './debugLog';
 
 function homeToStage(item: HomeTitle): StageTitle {
   return {
@@ -57,7 +59,7 @@ function homeToStage(item: HomeTitle): StageTitle {
     posterUrl: item.posterUrl,
     rating: item.rating,
     votes: item.votes,
-    mood: paletteForVibe(null, item.genreIds),
+    mood: inferMoodFromGenres(item.genreIds),
     ignored: item.ignored,
   };
 }
@@ -73,7 +75,7 @@ function shownToStage(item: ShownTitle): StageTitle {
     posterUrl: item.posterUrl,
     rating: item.rating,
     votes: item.votes,
-    mood: paletteForVibe(null, item.genreIds),
+    mood: inferMoodFromGenres(item.genreIds),
     ignored: null,
     reason: item.reason,
   };
@@ -181,6 +183,8 @@ export function App() {
     }
   }, []);
 
+  const homeTintRef = useRef<Theme | null>(null);
+
   const applyHomePayload = useCallback(
     (
       homeRes: HomeResponse,
@@ -190,6 +194,19 @@ export function App() {
       captureBecause(homeRes.vault as HomeTitleWithExtras[]);
       const galaxy = homeRes.galaxy.slice(0, 24).map(homeToStage);
       const vault = homeRes.vault.slice(0, 14).map(homeToStage);
+      // Home without a selection: Daylight, lightly tinted by dominant home genres.
+      const counts = new Map<number, number>();
+      for (const t of homeRes.galaxy) {
+        for (const g of t.genreIds || []) counts.set(g, (counts.get(g) ?? 0) + 1);
+      }
+      const dominant = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([g]) => g);
+      if (dominant.length) {
+        homeTintRef.current = blend(
+          moodToTheme('daylight'),
+          themeFor({ vibe: null, genreIds: dominant, mood: { brightness: 0.82, warmth: 0.55, tension: 0.3, energy: 0.5, wonder: 0.5 } }),
+          0.35,
+        );
+      }
       addShown('galaxy', galaxy);
       addShown('vault', vault);
       setGalaxyTitles(galaxy);
@@ -237,8 +254,13 @@ export function App() {
   }, []);
 
   const setMood = useCallback((next: MoodName) => {
+    logDebug('theme.chosen', { mood: next });
     setActiveMood(next);
-    moodController.setMood(next);
+    if (next === 'daylight' && homeTintRef.current) {
+      moodController.setTheme(homeTintRef.current);
+    } else {
+      moodController.setMood(next);
+    }
   }, []);
 
   useEffect(() => {
@@ -306,6 +328,7 @@ export function App() {
     (view: 'galaxy' | 'vault') => {
       if (spinRefreshingRef.current || !spinEnabledRef.current || inCategoryRef.current) return;
       if (prefetchRef.current?.view === view) return;
+      logDebug('spin.prefetch', { view });
       const promise = startFreshFetch(view);
       prefetchRef.current = { view, promise, round: roundRef.current[view] };
       promise.catch(() => {
@@ -317,6 +340,7 @@ export function App() {
 
   const applySpinRefresh = useCallback(
     async (view: 'galaxy' | 'vault') => {
+      logDebug('spin.refresh-start', { view, subset: nav.subset.kind });
       if (spinRefreshingRef.current || !spinEnabledRef.current) return;
       if (nav.subset.kind === 'category') {
         spinRefreshingRef.current = true;
@@ -463,9 +487,15 @@ export function App() {
 
   useEffect(() => {
     if (stageTitles.length > 0) {
+      logDebug('globe.titles', {
+        view: nav.activeView,
+        subset: nav.subset.kind,
+        count: stageTitles.length,
+        titles: stageTitles.slice(0, 24).map((t) => t.key),
+      });
       scheduleBackgroundVibes(stageTitles.map((t) => t.key));
     }
-  }, [stageTitles]);
+  }, [nav.activeView, nav.subset.kind, stageTitles]);
 
   const currentCategory =
     nav.subset.kind === 'category' && nav.subset.stack.length > 0
@@ -482,11 +512,18 @@ export function App() {
     return nav.selectedItem ? isVibeSettled(nav.selectedItem.key) : false;
   }, [nav.selectedItem, vibeRev]);
 
-  // When background AI vibes arrive for the open card, update the palette from the vibe.
+  // When background AI vibes arrive for the open card, update the theme from lead + supporting vibes.
   useEffect(() => {
     if (!nav.selectedItem || !selectedVibes || selectedVibes.source !== 'ai') return;
-    setMood(paletteForVibe(selectedVibes.lead, nav.selectedDetails?.genreIds ?? []));
-  }, [nav.selectedDetails?.genreIds, nav.selectedItem, selectedVibes, setMood]);
+    const t = themeFor({
+      vibe: { lead: selectedVibes.lead, supporting: selectedVibes.supporting || [], mood: selectedVibes.mood },
+      genreIds: nav.selectedDetails?.genreIds ?? [],
+      mood: selectedVibes.mood,
+    });
+    const nextMood = resolveMoodName(t.mood);
+    if (nextMood) setActiveMood(nextMood);
+    moodController.setTheme(t);
+  }, [nav.selectedDetails?.genreIds, nav.selectedItem, selectedVibes]);
 
   const sceneMode = useMemo<'galaxy' | 'vault' | 'subset'>(() => {
     if (nav.subset.kind !== 'none') return 'subset';
@@ -534,6 +571,22 @@ export function App() {
             nav.setSubset({ kind: 'chat', label: 'Movify picks', titles: valid.slice(0, 12) });
             nav.setSubsetFocusToken((n) => n + 1);
             setPulseToken((n) => n + 1);
+            // Category theme: args.vibe id if given, else the picks' dominant genres.
+            const gCounts = new Map<number, number>();
+            for (const raw of args.titles as Array<Partial<ShownTitle>>) {
+              for (const g of Array.isArray(raw.genreIds) ? raw.genreIds : []) {
+                if (typeof g === 'number') gCounts.set(g, (gCounts.get(g) ?? 0) + 1);
+              }
+            }
+            const domGenres = [...gCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([g]) => g);
+            const vibeId = typeof args.vibe === 'string' && resolveVibeDef(args.vibe) ? args.vibe : null;
+            moodController.setTheme(
+              themeFor({
+                vibe: vibeId ? { lead: vibeId, supporting: [] } : null,
+                genreIds: domGenres,
+                mood: vibeId ? undefined : { brightness: 0.5, warmth: 0.5, tension: 0.5, energy: 0.5, wonder: 0.5 },
+              }),
+            );
           }
           break;
         }
@@ -586,8 +639,12 @@ export function App() {
         }
         case 'set_mood': {
           if (typeof args.mood === 'string') {
-            const resolved = resolveMoodName(args.mood);
-            if (resolved) setMood(resolved);
+            if (resolveVibeDef(args.mood)) {
+              moodController.setTheme(themeFor({ vibe: { lead: args.mood, supporting: [] }, genreIds: [] }));
+            } else {
+              const resolved = resolveMoodName(args.mood);
+              if (resolved) setMood(resolved);
+            }
           }
           break;
         }
@@ -602,11 +659,18 @@ export function App() {
     if (isMobileWidth()) nav.closeDetail();
   }, [nav]);
 
+  const activePerson =
+    nav.subset.kind === 'person' && nav.subset.stack.length > 0
+      ? nav.subset.stack[nav.subset.stack.length - 1]
+      : null;
+
   const chat = useChat({
     activeMood,
     activeCategoryLabel: currentCategory ? categoryStateToken(currentCategory.filter) : null,
     activeView: nav.activeView,
     inPerson: nav.subset.kind === 'person' || nav.subset.kind === 'category',
+    selectedPersonId: activePerson?.id ?? null,
+    selectedPersonName: activePerson?.name ?? null,
     selectedItem: nav.selectedItem,
     stageTitles,
     onAction: dispatchAgentAction,
@@ -938,6 +1002,7 @@ export function App() {
                 Dismiss
               </button>
             )}
+            <DebugDownload compact />
           </div>
         )}
 

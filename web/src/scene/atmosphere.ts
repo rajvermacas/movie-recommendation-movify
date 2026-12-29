@@ -1,7 +1,28 @@
 import * as THREE from 'three';
 import type { MoodSample } from '../moods';
+import { EFFECTS } from '../themes/vibes';
 import { seeded } from '../posterArt';
 import { SKY_FRAGMENT_SHADER, SKY_VERTEX_SHADER } from './shaders';
+
+/** effect id -> sky shader pattern branch (0 = base sky) */
+export const EFFECT_PATTERN: Record<string, number> = {
+  fog: 1, blinds: 2, sheen: 3, bloom: 5, streaks: 7, burst: 9, scan: 10, rain: 11,
+  'soft-rain': 12, ripples: 16, columns: 17, lamp: 18, prairie: 19, fold: 20, godrays: 21, grain: 22, stars: 25,
+};
+/** particle behaviour tuning per lab particle mode */
+const PARTICLE_TUNE: Record<string, { opacity: number; speedMul: number; sizeMul: number }> = {
+  fog: { opacity: 0.5, speedMul: 0.4, sizeMul: 1.5 },
+  bokeh: { opacity: 0.85, speedMul: 0.6, sizeMul: 1.3 },
+  streaks: { opacity: 0.7, speedMul: 2.2, sizeMul: 0.7 },
+  sparkle: { opacity: 0.9, speedMul: 0.8, sizeMul: 0.8 },
+  rain: { opacity: 0.55, speedMul: 3.0, sizeMul: 0.55 },
+  'soft-rain': { opacity: 0.45, speedMul: 1.6, sizeMul: 0.8 },
+  embers: { opacity: 0.85, speedMul: 1.4, sizeMul: 0.7 },
+  ash: { opacity: 0.5, speedMul: 0.5, sizeMul: 1.0 },
+  fireflies: { opacity: 0.9, speedMul: 0.7, sizeMul: 0.75 },
+  dust: { opacity: 0.6, speedMul: 1.1, sizeMul: 1.0 },
+  stars: { opacity: 0.8, speedMul: 0.15, sizeMul: 0.6 },
+};
 
 export type Atmosphere = {
   sky: THREE.Mesh;
@@ -56,6 +77,10 @@ export function createAtmosphere(scene: THREE.Scene): Atmosphere {
       uCloud: { value: new THREE.Color('#ffffff') },
       uSun: { value: new THREE.Color('#ffc94d') },
       uSunI: { value: 0.11 },
+      uEffect: { value: 0 },
+      uPatI: { value: 0.45 },
+      uVig: { value: 0.1 },
+      uGrain: { value: 0.12 },
     },
     depthTest: false,
     depthWrite: false,
@@ -75,7 +100,9 @@ export function createAtmosphere(scene: THREE.Scene): Atmosphere {
   ];
 
   const dustLayers: Array<{ points: THREE.Points; speed: number }> = [];
+  const layerBase: Array<{ opacity: number; size: number; count: number }> = [];
   for (const spec of layerSpecs) {
+    layerBase.push({ opacity: spec.opacity, size: spec.size, count: spec.count });
     const pos = new Float32Array(spec.count * 3);
     const col = new Float32Array(spec.count * 3);
     const palette = [
@@ -142,12 +169,27 @@ export function createAtmosphere(scene: THREE.Scene): Atmosphere {
         mood.colors.sun[2],
       );
       skyMat.uniforms.uSunI.value = mood.nums.sunI;
+      const effectId = mood.effect ?? '';
+      skyMat.uniforms.uEffect.value = EFFECT_PATTERN[effectId] ?? 0;
+      skyMat.uniforms.uPatI.value = reduced ? mood.fx.patternIntensity * 0.4 : mood.fx.patternIntensity;
+      skyMat.uniforms.uVig.value = mood.fx.vignette;
+      skyMat.uniforms.uGrain.value = mood.fx.grain;
 
+      const pMode = (effectId && EFFECTS[effectId]?.particles) || null;
+      const tune = (pMode && PARTICLE_TUNE[pMode]) || null;
+      const totalWanted = Math.max(8, Math.round(mood.fx.particleCount));
       for (let i = 0; i < dustLayers.length; i++) {
         const mat = dustLayers[i].points.material as THREE.PointsMaterial;
         mat.color.setRGB(mood.colors.particle[0], mood.colors.particle[1], mood.colors.particle[2]);
+        const base = layerBase[i];
+        mat.opacity = base.opacity * (tune ? tune.opacity : 1) * (reduced ? 0.55 : 1);
+        mat.size = base.size * (tune ? tune.sizeMul : 1);
+        const share = i === 0 ? 0.82 : 0.18;
+        const n = Math.max(0, Math.min(base.count, Math.round(totalWanted * share)));
+        dustLayers[i].points.geometry.setDrawRange(0, n);
+        dustLayers[i].points.visible = n > 0;
         dustLayers[i].points.rotation.y +=
-          dustLayers[i].speed * dt * motion * (reduced ? 1 : mood.nums.drift);
+          dustLayers[i].speed * dt * motion * (reduced ? 1 : mood.nums.drift) * (tune ? tune.speedMul : 1);
       }
     },
     dispose() {

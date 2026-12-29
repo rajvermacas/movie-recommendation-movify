@@ -110,6 +110,28 @@ const keywordSearchResponseSchema = z.object({
 
 export type TmdbKeyword = { id: number; name: string };
 
+const personSearchResponseSchema = z.object({
+  results: z
+    .array(
+      z.object({
+        id: z.number().int().positive(),
+        name: z.string(),
+        known_for_department: z.string().nullable().optional(),
+        profile_path: z.string().nullable().optional(),
+        popularity: z.number().nullable().optional(),
+      }),
+    )
+    .default([]),
+});
+
+export type PersonSearchResult = {
+  id: number;
+  name: string;
+  knownForDepartment: string | null;
+  profileUrl: string | null;
+  popularity: number;
+};
+
 const providerItemSchema = z.object({
   provider_name: z.string(),
 });
@@ -794,6 +816,30 @@ export function createTmdbClient(options: TmdbClientOptions) {
       .slice(0, opts?.limit ?? 10);
   }
 
+  async function searchPeople(
+    query: string,
+    opts?: { limit?: number; signal?: AbortSignal; ttlMs?: number },
+  ): Promise<PersonSearchResult[]> {
+    const clean = String(query ?? '').trim().slice(0, 120);
+    if (!clean) return [];
+    const data = await request(
+      '/search/person',
+      { query: clean, include_adult: 'false', language: 'en-US', page: 1 },
+      personSearchResponseSchema,
+      opts?.signal,
+      opts?.ttlMs,
+    );
+    return data.results
+      .slice(0, opts?.limit ?? 10)
+      .map((r) => ({
+        id: r.id,
+        name: r.name,
+        knownForDepartment: r.known_for_department ?? null,
+        profileUrl: img(IMAGE_PROFILE_BASE, r.profile_path),
+        popularity: typeof r.popularity === 'number' ? r.popularity : 0,
+      }));
+  }
+
   async function searchKeywords(
     query: string,
     signal?: AbortSignal,
@@ -1103,6 +1149,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
   return {
     isConfigured: () => Boolean(options.apiToken),
     searchTitles,
+    searchPeople,
     searchKeywords,
     getTitleDetails,
     getTitleRecommendations,

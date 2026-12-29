@@ -5,7 +5,7 @@ import type {
   TitleDetailsResponse,
 } from '../types';
 import { titleKey } from '../types';
-import { fetchFreshHome, fetchPerson, fetchSynopsis } from '../api';
+import { fetchFreshHome, fetchPerson, fetchSynopsis, fetchVibesBatch } from '../api';
 import {
   formatCategoryLabel,
   hasActiveCategory,
@@ -14,9 +14,42 @@ import {
   type HomeTitleWithExtras,
   type TitleVibes,
 } from '../categories';
-import { paletteForVibe } from '../vibePalette';
+import { inferMoodFromGenres, moodController, moodToTheme, resolveMoodName } from '../moods';
+import { themeFor, type Theme } from '../themes';
 import { getCachedVibes, requestSingleVibes, setCachedVibes } from '../vibeCache';
 import { prefetchTitleDetails, requestTitleDetails } from '../titleCache';
+
+const NEUTRAL_MOOD = { brightness: 0.5, warmth: 0.5, tension: 0.5, energy: 0.5, wonder: 0.5 };
+
+function themeForTitle(vibes: TitleVibes | null | undefined, genreIds: readonly number[]): Theme {
+  return themeFor({
+    vibe: vibes && typeof vibes.lead === 'string'
+      ? { lead: vibes.lead, supporting: vibes.supporting || [], mood: vibes.mood }
+      : null,
+    genreIds: genreIds || [],
+    mood: vibes?.mood,
+  });
+}
+
+function themeForCategory(filter: CategoryFilter): Theme {
+  if (filter.vibeId) {
+    return themeFor({
+      vibe: { lead: filter.vibeId, supporting: [] },
+      genreIds: filter.genreId != null ? [filter.genreId] : [],
+    });
+  }
+  if (filter.genreId != null) {
+    return themeFor({
+      vibe: null,
+      genreIds: [filter.genreId],
+      mood: NEUTRAL_MOOD,
+    });
+  }
+  if (filter.mood) {
+    return moodToTheme(filter.mood);
+  }
+  return moodToTheme('daylight');
+}
 
 export type SubsetMode =
   | { kind: 'none' }
@@ -31,6 +64,7 @@ export type PersonFrame = {
   titles: StageTitle[];
   originItem: StageTitle | null;
   prevSubset: SubsetMode;
+  theme?: Theme | null;
 };
 
 export type CategoryFrame = {
@@ -45,6 +79,7 @@ export type CategoryFrame = {
   originItem: StageTitle | null;
   prevSubset: SubsetMode;
   paletteMood: MoodName;
+  theme: Theme;
 };
 
 type TitleDetailsWithVibes = TitleDetailsResponse & {
@@ -72,29 +107,36 @@ function homeTitleToStageForCategory(item: HomeTitleWithExtras): StageTitle {
     posterUrl: item.posterUrl,
     rating: item.rating,
     votes: item.votes,
-    mood: paletteForVibe(null, item.genreIds),
+    mood: inferMoodFromGenres(item.genreIds),
     ignored: item.ignored,
   };
-}
-
-function moodForCategory(filter: CategoryFilter): MoodName {
-  if (filter.vibeId) {
-    return paletteForVibe(filter.vibeId, filter.genreId != null ? [filter.genreId] : []);
-  }
-  if (filter.genreId != null) {
-    return paletteForVibe(null, [filter.genreId]);
-  }
-  if (filter.mood) {
-    return filter.mood;
-  }
-  return 'daylight';
 }
 
 function getRestingMood(subset: SubsetMode): MoodName {
   if (subset.kind === 'category' && subset.stack.length > 0) {
     return subset.stack[subset.stack.length - 1].paletteMood;
   }
+  if (subset.kind === 'person' && subset.stack.length > 0) {
+    const t = subset.stack[subset.stack.length - 1].theme;
+    return t ? (resolveMoodName(t.mood) ?? 'daylight') : 'daylight';
+  }
   return 'daylight';
+}
+
+function restoreRestingTheme(subset: SubsetMode, setMood: (m: MoodName) => void): void {
+  if (subset.kind === 'category' && subset.stack.length > 0) {
+    const top = subset.stack[subset.stack.length - 1];
+    moodController.setTheme(top.theme);
+    return;
+  }
+  if (subset.kind === 'person' && subset.stack.length > 0) {
+    const top = subset.stack[subset.stack.length - 1];
+    if (top.theme) {
+      moodController.setTheme(top.theme);
+      return;
+    }
+  }
+  setMood(getRestingMood(subset));
 }
 
 export function useNavigation({
@@ -126,6 +168,7 @@ export function useNavigation({
   const synopsisReqRef = useRef<AbortController | null>(null);
   const synopsisSeqRef = useRef(0);
   const personReqRef = useRef<AbortController | null>(null);
+  const personVibeReqRef = useRef<AbortController | null>(null);
   const personSeqRef = useRef(0);
   const categoryReqRef = useRef<AbortController | null>(null);
   const categorySeqRef = useRef(0);
@@ -181,6 +224,8 @@ export function useNavigation({
   const cancelPendingPerson = useCallback(() => {
     personReqRef.current?.abort();
     personReqRef.current = null;
+    personVibeReqRef.current?.abort();
+    personVibeReqRef.current = null;
     personSeqRef.current += 1;
     setPersonLoading(false);
     categoryReqRef.current?.abort();
@@ -224,9 +269,9 @@ export function useNavigation({
           requestSingleVibes(item.key);
         }
         const effectiveVibe = details.vibes ?? getCachedVibes(item.key);
-        const leadForPalette = effectiveVibe?.source === 'ai' ? effectiveVibe.lead : null;
-        const serverMood = paletteForVibe(leadForPalette, details.genreIds);
-        setMood(serverMood);
+        const titleTheme = themeForTitle(effectiveVibe, details.genreIds);
+        const serverMood = resolveMoodName(titleTheme.mood) ?? inferMoodFromGenres(details.genreIds);
+        moodController.setTheme(titleTheme);
         setSelectedItem((prev) =>
           prev && prev.key === item.key
             ? {
@@ -272,7 +317,7 @@ export function useNavigation({
     setSynopsis(null);
     setSynopsisLoading(false);
     setSynopsisError(null);
-    setMood(getRestingMood(subsetRef.current));
+    restoreRestingTheme(subsetRef.current, setMood);
     focusStage();
   }, [focusStage, setMood]);
 
@@ -325,7 +370,8 @@ export function useNavigation({
       setPersonError(null);
       closeDetail();
 
-      const paletteMood = moodForCategory(mergedFilter);
+      const categoryTheme = themeForCategory(mergedFilter);
+      const paletteMood = resolveMoodName(categoryTheme.mood) ?? 'daylight';
       let timedOut = false;
       const timer = window.setTimeout(() => {
         timedOut = true;
@@ -356,8 +402,10 @@ export function useNavigation({
           originItem,
           prevSubset,
           paletteMood,
+          theme: categoryTheme,
         };
         setMood(paletteMood);
+        moodController.setTheme(categoryTheme);
         setSubset((prev) => {
           if (replaceTop && prev.kind === 'category' && prev.stack.length > 0) {
             return { kind: 'category', stack: [...prev.stack.slice(0, -1), frame] };
@@ -410,7 +458,7 @@ export function useNavigation({
       };
       if (!hasActiveCategory(nextFilter)) {
         setSubset(top.prevSubset);
-        setMood(getRestingMood(top.prevSubset));
+        restoreRestingTheme(top.prevSubset, setMood);
         return;
       }
       void handleSelectCategory(nextFilter, { replaceTop: true });
@@ -484,6 +532,8 @@ export function useNavigation({
     async (id: number, name: string, role: string) => {
       // Abort any prior in-flight person request so double-clicks or stale answers never win (rweb.md #5)
       personReqRef.current?.abort();
+      personVibeReqRef.current?.abort();
+      personVibeReqRef.current = null;
       const ctrl = new AbortController();
       personReqRef.current = ctrl;
       const reqSeq = ++personSeqRef.current;
@@ -541,6 +591,7 @@ export function useNavigation({
           titles,
           originItem,
           prevSubset,
+          theme: null,
         };
 
         setSubset((prev) =>
@@ -549,6 +600,75 @@ export function useNavigation({
             : { kind: 'person', stack: [frame] },
         );
         setSubsetFocusToken((n) => n + 1);
+        setPersonLoading(false);
+        personReqRef.current = null;
+        window.clearTimeout(personTimer);
+
+        // Person view theme loads asynchronously so credits appear immediately and Back always works.
+        const vibeCtrl = new AbortController();
+        personVibeReqRef.current = vibeCtrl;
+        void (async () => {
+          try {
+            const refs = titles.slice(0, 24).map((t) => t.key);
+            const byRef = await fetchVibesBatch(refs, vibeCtrl.signal);
+            if (vibeCtrl.signal.aborted || reqSeq !== personSeqRef.current) return;
+            const leadCounts = new Map<string, number>();
+            const supportCounts = new Map<string, number>();
+            const moodSum = { brightness: 0, warmth: 0, tension: 0, energy: 0, wonder: 0 };
+            let moodN = 0;
+            for (const t of titles) {
+              const v = byRef[t.key];
+              if (!v) continue;
+              const wgt = 1 + Math.log10(1 + Math.max(0, t.votes));
+              leadCounts.set(v.lead, (leadCounts.get(v.lead) ?? 0) + wgt);
+              for (const s of v.supporting || []) {
+                supportCounts.set(s.id, (supportCounts.get(s.id) ?? 0) + wgt * s.strength);
+              }
+              if (v.mood) {
+                moodN++;
+                moodSum.brightness += v.mood.brightness;
+                moodSum.warmth += v.mood.warmth;
+                moodSum.tension += v.mood.tension;
+                moodSum.energy += v.mood.energy;
+                moodSum.wonder += v.mood.wonder;
+              }
+            }
+            const ranked = [...leadCounts.entries()].sort((a, b) => b[1] - a[1]);
+            if (ranked.length) {
+              const lead = ranked[0][0];
+              const supporting = [...supportCounts.entries()]
+                .filter(([sid]) => sid !== lead)
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, 2)
+                .map(([sid, w2]) => ({ id: sid, strength: Math.min(1, w2 / Math.max(1, ranked[0][1])) }));
+              const mood = moodN
+                ? {
+                    brightness: moodSum.brightness / moodN,
+                    warmth: moodSum.warmth / moodN,
+                    tension: moodSum.tension / moodN,
+                    energy: moodSum.energy / moodN,
+                    wonder: moodSum.wonder / moodN,
+                  }
+                : undefined;
+              const personTheme = themeFor({ vibe: { lead, supporting, mood }, genreIds: [], mood });
+              frame.theme = personTheme;
+              // Only apply immediately if user is still viewing this person without a title card open.
+              const cur = subsetRef.current;
+              if (
+                !selectedItemRef.current &&
+                cur.kind === 'person' &&
+                cur.stack.length > 0 &&
+                cur.stack[cur.stack.length - 1].id === frame.id
+              ) {
+                moodController.setTheme(personTheme);
+              }
+            }
+          } catch {
+            // Person theme is decorative; keep Daylight on failure.
+          } finally {
+            if (personVibeReqRef.current === vibeCtrl) personVibeReqRef.current = null;
+          }
+        })();
       } catch (err) {
         if (!personTimedOut && (err as Error)?.name === 'AbortError') return;
         if (reqSeq !== personSeqRef.current) return;
@@ -572,6 +692,8 @@ export function useNavigation({
   );
 
   const handlePersonBack = useCallback(() => {
+    personVibeReqRef.current?.abort();
+    personVibeReqRef.current = null;
     if (personLoading || categoryLoading) {
       cancelPendingPerson();
       return;
@@ -588,7 +710,7 @@ export function useNavigation({
       if (popped.originItem) {
         void loadTitle(popped.originItem);
       } else {
-        setMood(getRestingMood(nextSubset));
+        restoreRestingTheme(nextSubset, setMood);
       }
       return;
     }
@@ -600,7 +722,7 @@ export function useNavigation({
     if (popped.originItem) {
       void loadTitle(popped.originItem);
     } else {
-      setMood(getRestingMood(nextSubset));
+      restoreRestingTheme(nextSubset, setMood);
     }
   }, [
     cancelPendingPerson,

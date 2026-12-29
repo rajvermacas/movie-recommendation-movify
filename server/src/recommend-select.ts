@@ -20,6 +20,8 @@ export type SelectOptions = {
   alreadyTaken?: ReadonlySet<string>;
   category?: { genreId?: number | null; mood?: Mood | null; vibe?: VibeId | null };
   getCachedVibes?: (type: MediaType, id: number) => TitleVibes | null;
+  /** Tags confirmed by tagging this request (checked before the cache). */
+  confirmedVibes?: ReadonlyMap<string, TitleVibes>;
   cutoffYear: number;
   /** ISO YYYY-MM-DD today; titles releasing after today are never shown (Finding 5). */
   todayIso?: string;
@@ -47,10 +49,18 @@ export function isTitleReleased(
   return Number(y) <= Number(todayIso.slice(0, 4));
 }
 
+export function vibeFitOf(tag: TitleVibes | null | undefined, vibe: VibeId): number {
+  if (!tag) return 0;
+  if (tag.lead === vibe) return 2;
+  if (tag.supporting.some((s) => s.id === vibe && s.strength >= 0.5)) return 1;
+  return 0;
+}
+
 function matchesCategory(
   card: TitleCard,
   category: SelectOptions['category'],
   getCachedVibes?: SelectOptions['getCachedVibes'],
+  confirmedVibes?: ReadonlyMap<string, TitleVibes>,
 ): boolean {
   if (!category) return true;
   if (category.genreId != null) {
@@ -58,11 +68,10 @@ function matchesCategory(
     if (!ids || !card.genreIds.some((g) => ids.includes(g))) return false;
   }
   if (category.mood && moodFor(card.genreIds) !== category.mood) return false;
-  if (category.vibe && getCachedVibes) {
-    const tag = getCachedVibes(card.type, card.id);
-    if (tag && tag.lead !== category.vibe && !tag.supporting.some((s) => s.id === category.vibe && s.strength >= 0.5)) {
-      return false;
-    }
+  if (category.vibe) {
+    // Unknown is NOT a match: only a real tag containing this vibe passes.
+    const tag = confirmedVibes?.get(`${card.type}:${card.id}`) ?? getCachedVibes?.(card.type, card.id);
+    if (vibeFitOf(tag, category.vibe) === 0) return false;
   }
   return true;
 }
@@ -142,9 +151,20 @@ export function selectFromRanked(
     if (c.card.rating === null) return false;
     if (!isTitleReleased(c.card, todayIso)) return false;
     if (opts.section === 'vault' && isChildrensAnimatedTitle(c.card)) return false;
-    if (!matchesCategory(c.card, opts.category, opts.getCachedVibes)) return false;
+    if (!matchesCategory(c.card, opts.category, opts.getCachedVibes, opts.confirmedVibes)) return false;
     return true;
   });
+
+  // Vibe-fit first (lead matches before supporting-only), taste score after.
+  if (opts.category?.vibe) {
+    const vibe = opts.category.vibe;
+    const fit = (c: RankedCandidate) =>
+      vibeFitOf(
+        opts.confirmedVibes?.get(c.ref) ?? opts.getCachedVibes?.(c.card.type, c.card.id),
+        vibe,
+      );
+    filtered.sort((a, b) => fit(b) - fit(a));
+  }
 
   const primaryPool = filtered.filter((c) => !recycleIndex.has(c.ref));
   const recycledPool = filtered

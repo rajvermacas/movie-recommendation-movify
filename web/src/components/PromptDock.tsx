@@ -1,4 +1,6 @@
+import { useEffect } from 'react';
 import { SkeletonShell, useDelayedFlag } from './Skeleton';
+import { clearAbout, setAboutContext, useAbout } from '../about';
 
 type Props = {
   chatOpen: boolean;
@@ -50,6 +52,11 @@ export function PromptDock({
   onBack,
 }: Props) {
   const showPersonShimmer = useDelayedFlag(personLoading, 120);
+  const about = useAbout();
+  const aboutLabel = !about.cleared ? (about.title ?? about.personName) : null;
+  useEffect(() => {
+    setAboutContext({ personName: isPersonView && !personLoading && statusLabel ? statusLabel : null, inPerson: isPersonView });
+  }, [isPersonView, personLoading, statusLabel]);
   return (
     <div className={`bottom-dock${chatOpen ? ' chat-docked' : ''}`}>
       {statusLabel && (
@@ -95,6 +102,17 @@ export function PromptDock({
         </div>
       )}
 
+      {!chatOpen && aboutLabel && (
+        <div className="about-chip-row">
+          <span className="about-chip">
+            About: {aboutLabel}
+            <button type="button" aria-label="Ask generally instead" title="Ask generally" onClick={clearAbout}>
+              ×
+            </button>
+          </span>
+        </div>
+      )}
+
       {!chatOpen && (
         <form
           className="prompt-pill"
@@ -119,7 +137,7 @@ export function PromptDock({
             onFocus={() => {
               if (hasChatMessages) onOpenChat();
             }}
-            placeholder="Something like Dark, but less confusing"
+            placeholder={aboutLabel ? `Ask about ${aboutLabel}` : 'Describe what you feel like watching'}
             maxLength={4000}
             spellCheck={false}
           />

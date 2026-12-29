@@ -10,6 +10,7 @@ import { titleKey } from '../types';
 import { plainMemory, plainMemorySentence } from '../format';
 import { toW342PosterUrl } from '../posterArt';
 import { ReactionButtons } from './ReactionButtons';
+import { DebugDownload } from './DebugDownload';
 import { MediaRowSkeleton, SkeletonShell, TasteRowSkeleton, useDelayedFlag } from './Skeleton';
 
 type Props = {
@@ -377,6 +378,7 @@ export function LibraryPanel({
             </div>
           </>
         )}
+        <DebugDownload />
       </section>
     </div>
   );

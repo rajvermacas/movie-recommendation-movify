@@ -1,4 +1,6 @@
 import type { MoodName } from './types';
+import type { Theme } from './themes/engine';
+import { clamp, cssAlpha, cssRgb255 } from './themes/color';
 
 export type MoodDef = {
   label: string;
@@ -33,26 +35,11 @@ export const MOOD_DEFS: Record<MoodName, MoodDef> = {
 };
 
 export const MOOD_CH = [
-  'skyTop',
-  'skyBot',
-  'cloud',
-  'sun',
-  'blobA',
-  'blobB',
-  'glint',
-  'deep',
-  'haze',
-  'accentDeep',
-  'particle',
-  'glass',
-  'line',
-  'ink',
+  'skyTop', 'skyBot', 'cloud', 'sun', 'blobA', 'blobB', 'glint', 'deep', 'haze', 'accentDeep', 'particle', 'glass', 'line', 'ink',
 ] as const;
 export type MoodColorKey = (typeof MOOD_CH)[number];
-
 export const MOOD_NUM = ['glassA', 'sunI', 'blobSpeed', 'blobAmp', 'drift'] as const;
 export type MoodNumKey = (typeof MOOD_NUM)[number];
-
 export type RGBTuple = [number, number, number];
 
 export type CompiledMood = {
@@ -63,25 +50,35 @@ export type CompiledMood = {
   bgLum: number;
 };
 
+export type MoodFx = {
+  patternIntensity: number;
+  vignette: number;
+  grain: number;
+  glowI: number;
+  blobScale: number;
+  particleCount: number;
+};
+export const DEFAULT_FX: MoodFx = { patternIntensity: 0.45, vignette: 0.18, grain: 0.12, glowI: 0.6, blobScale: 1, particleCount: 120 };
+
 export type MoodSample = {
   colors: Record<MoodColorKey, RGBTuple>;
   nums: Record<MoodNumKey, number>;
+  fx: MoodFx;
+  effect: string | null;
+  isLight: boolean;
 };
 
 function hexRGB(hex: string): RGBTuple {
   const n = parseInt(hex.slice(1), 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
-
 function linVal(v: number): number {
   return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
 }
-
 function srgbVal(v: number): number {
   const c = Math.max(0, Math.min(1, v));
   return c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
 }
-
 function bgLumOf(glassLin: RGBTuple, skyTopLin: RGBTuple, glassA: number): number {
   return (
     0.2126 * (glassLin[0] * glassA + skyTopLin[0] * (1 - glassA)) +
@@ -101,16 +98,8 @@ for (const name of Object.keys(MOOD_DEFS) as MoodName[]) {
     linColors[ch] = [linVal(rgb[0]), linVal(rgb[1]), linVal(rgb[2])];
   }
   const nums = {} as Record<MoodNumKey, number>;
-  for (const n of MOOD_NUM) {
-    nums[n] = def[n];
-  }
-  MOODS[name] = {
-    label: def.label,
-    colors,
-    linColors,
-    nums,
-    bgLum: bgLumOf(linColors.glass, linColors.skyTop, def.glassA),
-  };
+  for (const n of MOOD_NUM) nums[n] = def[n];
+  MOODS[name] = { label: def.label, colors, linColors, nums, bgLum: bgLumOf(linColors.glass, linColors.skyTop, def.glassA) };
 }
 
 export function resolveMoodName(raw: string | undefined | null): MoodName | null {
@@ -128,24 +117,79 @@ export function resolveMoodName(raw: string | undefined | null): MoodName | null
 
 export function inferMoodFromGenres(genreIds: number[]): MoodName {
   const set = new Set(genreIds);
-  if (set.has(878) || set.has(9648)) return 'mind'; // Sci-Fi, Mystery
-  if (set.has(27) || set.has(53) || set.has(80)) return 'dark'; // Horror, Thriller, Crime
-  if (set.has(10751) || set.has(35)) return 'warm'; // Family, Comedy
-  if (set.has(14) || set.has(10749) || set.has(16)) return 'dreamy'; // Fantasy, Romance, Animation
-  if (set.has(28) || set.has(12)) return 'wild'; // Action, Adventure
+  if (set.has(878) || set.has(9648)) return 'mind';
+  if (set.has(27) || set.has(53) || set.has(80)) return 'dark';
+  if (set.has(10751) || set.has(35)) return 'warm';
+  if (set.has(14) || set.has(10749) || set.has(16)) return 'dreamy';
+  if (set.has(28) || set.has(12)) return 'wild';
   return 'daylight';
+}
+
+/** Convert a lab Theme into the scene sample shape (colours 0..1 sRGB, nums, fx). */
+type ThemeTarget = CompiledMood & { fx: MoodFx; effect: string | null; isLight: boolean };
+function themeToTarget(theme: Theme): ThemeTarget {
+  const pick = (css: string): RGBTuple => {
+    const c = cssRgb255(css);
+    return [c[0] / 255, c[1] / 255, c[2] / 255];
+  };
+  const raw: Record<MoodColorKey, string> = {
+    skyTop: theme.bg1, skyBot: theme.bg2, cloud: theme.bg3, sun: theme.accent2,
+    blobA: theme.blobA, blobB: theme.blobB, glint: theme.blobC, deep: theme.accent2,
+    haze: theme.bg3, accentDeep: theme.accentText, particle: theme.particle,
+    glass: theme.glass, line: theme.line, ink: theme.ink,
+  };
+  const colors = {} as Record<MoodColorKey, RGBTuple>;
+  const linColors = {} as Record<MoodColorKey, RGBTuple>;
+  for (const ch of MOOD_CH) {
+    colors[ch] = pick(raw[ch]);
+    linColors[ch] = [linVal(colors[ch][0]), linVal(colors[ch][1]), linVal(colors[ch][2])];
+  }
+  const glassA = cssAlpha(theme.glass, theme.isLight ? 0.72 : 0.78);
+  return {
+    label: theme.look,
+    colors, linColors,
+    nums: {
+      glassA,
+      sunI: clamp(theme.glowI * 0.1, 0.02, 0.22),
+      blobSpeed: theme.blobSpeed,
+      blobAmp: theme.blobAmp,
+      drift: theme.drift,
+    },
+    bgLum: bgLumOf(linColors.glass, linColors.skyBot, glassA),
+    fx: {
+      patternIntensity: theme.patternIntensity, vignette: theme.vignette, grain: theme.grain,
+      glowI: theme.glowI, blobScale: theme.blobScale, particleCount: theme.particleCount,
+    },
+    effect: theme.effect,
+    isLight: theme.isLight,
+  };
+}
+
+/** Legacy named mood expressed as a Theme (for blending, e.g. tinted Daylight home). */
+export function moodToTheme(name: MoodName): Theme {
+  const d = MOOD_DEFS[name];
+  return {
+    bg1: d.skyTop, bg2: d.skyBot, bg3: d.haze,
+    glass: d.glass, glassStrong: d.glass, line: d.line,
+    ink: d.ink, muted: d.ink, faint: d.ink,
+    accent: d.accentDeep, accentText: d.accentDeep, onAccent: '#ffffff',
+    accent2: d.deep, blobA: d.blobA, blobB: d.blobB, blobC: d.glint,
+    glow: d.sun, particle: d.particle, chip: d.haze, chipInk: d.ink,
+    blobSpeed: d.blobSpeed, blobAmp: d.blobAmp, particleCount: 120,
+    vignette: 0.15, grain: 0.1, glowI: 0.8, patternIntensity: 0.45, drift: d.drift,
+    signature: 'soft-breath', pairName: null, vibe: null, vibes: [],
+    effect: null, blobScale: 1, mood: name, moodLabel: d.label, look: d.label,
+    duotone: false, isLight: MOODS[name].bgLum > 0.18,
+    genreNames: [], hues: { primary: 210, partner: 320, accent: 45 }, posterHues: [],
+  };
 }
 
 function createSample(source: CompiledMood): MoodSample {
   const colors = {} as Record<MoodColorKey, RGBTuple>;
-  for (const ch of MOOD_CH) {
-    colors[ch] = [source.colors[ch][0], source.colors[ch][1], source.colors[ch][2]];
-  }
+  for (const ch of MOOD_CH) colors[ch] = [source.colors[ch][0], source.colors[ch][1], source.colors[ch][2]];
   const nums = {} as Record<MoodNumKey, number>;
-  for (const n of MOOD_NUM) {
-    nums[n] = source.nums[n];
-  }
-  return { colors, nums };
+  for (const n of MOOD_NUM) nums[n] = source.nums[n];
+  return { colors, nums, fx: { ...DEFAULT_FX }, effect: null, isLight: source.bgLum > 0.18 };
 }
 
 export class MoodController {
@@ -157,6 +201,11 @@ export class MoodController {
     return out;
   })();
   private to: CompiledMood = MOODS.daylight;
+  private toFx: MoodFx = { ...DEFAULT_FX };
+  private toEffect: string | null = null;
+  private toIsLight = true;
+  private toCss: Theme | null = null;
+  private fromCss: Theme | null = null;
   private activeName: MoodName = 'daylight';
   private trans: { start: number; dur: number } | null = null;
   private raf = 0;
@@ -169,10 +218,8 @@ export class MoodController {
 
   private applyCSS(useToInk: boolean): void {
     const root = document.documentElement.style;
-    const css = (a: RGBTuple) =>
-      `rgb(${Math.round(a[0] * 255)},${Math.round(a[1] * 255)},${Math.round(a[2] * 255)})`;
-    const cssA = (a: RGBTuple, al: number) =>
-      `rgba(${Math.round(a[0] * 255)},${Math.round(a[1] * 255)},${Math.round(a[2] * 255)},${al.toFixed(3)})`;
+    const css = (a: RGBTuple) => `rgb(${Math.round(a[0] * 255)},${Math.round(a[1] * 255)},${Math.round(a[2] * 255)})`;
+    const cssA = (a: RGBTuple, al: number) => `rgba(${Math.round(a[0] * 255)},${Math.round(a[1] * 255)},${Math.round(a[2] * 255)},${al.toFixed(3)})`;
     const ink = useToInk ? this.to.colors.ink : this.from.colors.ink;
     root.setProperty('--sky1', css(this.current.colors.skyTop));
     root.setProperty('--sky2', css(this.current.colors.skyBot));
@@ -182,54 +229,85 @@ export class MoodController {
     root.setProperty('--line', css(this.current.colors.line));
     root.setProperty('--accent-deep', css(this.current.colors.accentDeep));
     root.setProperty('--ink', css(ink));
-    root.setProperty('--ink-muted', cssA(ink, 0.88));
-    root.setProperty('--ink-faint', cssA(ink, 0.72));
-    root.setProperty('--glass', cssA(this.current.colors.glass, this.current.nums.glassA));
-    root.setProperty(
-      '--glass-strong',
-      cssA(this.current.colors.glass, Math.min(1, this.current.nums.glassA + 0.14)),
-    );
+    const themeCss = useToInk ? this.toCss : this.fromCss;
+    if (themeCss) {
+      root.setProperty('--ink-muted', themeCss.muted);
+      root.setProperty('--ink-faint', themeCss.faint);
+      root.setProperty('--glass', cssA(this.current.colors.glass, this.current.nums.glassA));
+      root.setProperty('--glass-strong', themeCss.glassStrong);
+      root.setProperty('--line', themeCss.line);
+      root.setProperty('--accent', themeCss.accent);
+      root.setProperty('--accent-text', themeCss.accentText);
+      root.setProperty('--accent-deep', themeCss.accentText);
+      root.setProperty('--on-accent', themeCss.onAccent);
+      root.setProperty('--chip', themeCss.chip);
+      root.setProperty('--chip-ink', themeCss.chipInk);
+    } else {
+      root.setProperty('--ink-muted', cssA(ink, 0.88));
+      root.setProperty('--ink-faint', cssA(ink, 0.72));
+      root.setProperty('--glass', cssA(this.current.colors.glass, this.current.nums.glassA));
+      root.setProperty('--glass-strong', cssA(this.current.colors.glass, Math.min(1, this.current.nums.glassA + 0.14)));
+    }
   }
 
   init(): void {
     this.applyCSS(true);
   }
 
-  setMood(name: MoodName): void {
-    if (!MOODS[name] || (name === this.activeName && !this.trans)) return;
+  private beginTransition(target: CompiledMood, fx: MoodFx, effect: string | null, isLight: boolean, css: Theme | null): void {
     for (const ch of MOOD_CH) {
       for (let i = 0; i < 3; i++) {
         this.from.colors[ch][i] = this.current.colors[ch][i];
         this.fromLin[ch][i] = linVal(this.current.colors[ch][i]);
       }
     }
-    for (const n of MOOD_NUM) {
-      this.from.nums[n] = this.current.nums[n];
-    }
+    for (const n of MOOD_NUM) this.from.nums[n] = this.current.nums[n];
+    this.from.fx = { ...this.current.fx };
+    this.from.effect = this.current.effect;
+    this.from.isLight = this.current.isLight;
     this.fromBgLum = bgLumOf(this.fromLin.glass, this.fromLin.skyTop, this.current.nums.glassA);
-    this.to = MOODS[name];
-    this.activeName = name;
+    this.to = target;
+    this.toFx = fx;
+    this.toEffect = effect;
+    this.toIsLight = isLight;
+    this.fromCss = this.toCss;
+    this.toCss = css;
     const denom = this.fromBgLum - this.to.bgLum;
-    this.switchT =
-      Math.abs(denom) < 1e-4 ? 0.5 : Math.max(0, Math.min(1, (this.fromBgLum - 0.183) / denom));
+    this.switchT = Math.abs(denom) < 1e-4 ? 0.5 : Math.max(0, Math.min(1, (this.fromBgLum - 0.183) / denom));
 
     const reduced =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduced) {
-      for (const ch of MOOD_CH) {
-        for (let i = 0; i < 3; i++) this.current.colors[ch][i] = this.to.colors[ch][i];
-      }
+      for (const ch of MOOD_CH) for (let i = 0; i < 3; i++) this.current.colors[ch][i] = this.to.colors[ch][i];
       for (const n of MOOD_NUM) this.current.nums[n] = this.to.nums[n];
+      this.current.fx = { ...this.toFx };
+      this.current.effect = this.toEffect;
+      this.current.isLight = this.toIsLight;
       this.trans = null;
       this.applyCSS(true);
       return;
     }
-
     this.trans = { start: performance.now(), dur: 1200 };
-    if (!this.raf) {
-      this.raf = requestAnimationFrame(this.tick);
-    }
+    if (!this.raf) this.raf = requestAnimationFrame(this.tick);
+  }
+
+  setMood(name: MoodName): void {
+    if (!MOODS[name] || (name === this.activeName && !this.trans && !this.toCss)) return;
+    this.activeName = name;
+    const fx: MoodFx = {
+      ...DEFAULT_FX,
+      vignette: MOODS[name].bgLum > 0.18 ? 0.1 : 0.32,
+      particleCount: 120,
+    };
+    this.beginTransition(MOODS[name], fx, null, MOODS[name].bgLum > 0.18, null);
+  }
+
+  /** Apply a full lab theme (per-title vibe theme) with the blended transition. */
+  setTheme(theme: Theme): void {
+    this.activeName = resolveMoodName(theme.mood) ?? this.activeName;
+    const target = themeToTarget(theme);
+    this.beginTransition(target, target.fx, target.effect, target.isLight, theme);
   }
 
   private tick = (now: number): void => {
@@ -243,15 +321,17 @@ export class MoodController {
     const e = t * t * (3 - 2 * t);
     for (const ch of MOOD_CH) {
       for (let i = 0; i < 3; i++) {
-        this.current.colors[ch][i] = srgbVal(
-          this.fromLin[ch][i] + (this.to.linColors[ch][i] - this.fromLin[ch][i]) * e,
-        );
+        this.current.colors[ch][i] = srgbVal(this.fromLin[ch][i] + (this.to.linColors[ch][i] - this.fromLin[ch][i]) * e);
       }
     }
-    for (const n of MOOD_NUM) {
-      this.current.nums[n] = this.from.nums[n] + (this.to.nums[n] - this.from.nums[n]) * e;
-    }
-    this.applyCSS(t >= this.switchT);
+    for (const n of MOOD_NUM) this.current.nums[n] = this.from.nums[n] + (this.to.nums[n] - this.from.nums[n]) * e;
+    (Object.keys(this.toFx) as Array<keyof MoodFx>).forEach((k) => {
+      this.current.fx[k] = this.from.fx[k] + (this.toFx[k] - this.from.fx[k]) * e;
+    });
+    const past = t >= this.switchT;
+    this.current.effect = past ? this.toEffect : this.from.effect;
+    this.current.isLight = past ? this.toIsLight : this.from.isLight;
+    this.applyCSS(past);
     if (t < 1) {
       this.raf = requestAnimationFrame(this.tick);
     } else {

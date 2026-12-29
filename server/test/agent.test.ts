@@ -477,7 +477,8 @@ describe('agent', () => {
       assert.equal(events.some((e) => e.type === 'message'), false);
       const errEvent = events.find((e) => e.type === 'error');
       assert.ok(errEvent);
-      assert.match(errEvent.message, /maximum number of steps/i);
+      assert.match(errEvent.message, /couldn't finish that one/i);
+      assert.doesNotMatch(errEvent.message, /steps|maximum/i);
       assert.equal(events.at(-1)?.type, 'done');
     } finally {
       db.close();
@@ -984,6 +985,7 @@ describe('agent', () => {
     assert.equal(nothing.events.some((e) => e.type === 'message'), false);
     const errEvent = nothing.events.find((e) => e.type === 'error');
     assert.ok(errEvent && errEvent.type === 'error');
-    assert.match(errEvent.message, /maximum number of steps/i);
+    assert.match(errEvent.message, /couldn't finish that one/i);
+      assert.doesNotMatch(errEvent.message, /steps|maximum/i);
   });
 });

@@ -40,6 +40,7 @@ export function createHeroBlob(scene: THREE.Scene): HeroBlob {
     uDeep: { value: new THREE.Color('#9bb8ff') },
     uAmp: { value: 1 },
     uFlowSpeed: { value: 1 },
+    uHueShift: { value: 0 },
   };
   const mat = new THREE.ShaderMaterial({
     uniforms,
@@ -125,6 +126,8 @@ export function createHeroBlob(scene: THREE.Scene): HeroBlob {
       );
       uniforms.uAmp.value = reduced ? 1 : mood.nums.blobAmp;
       uniforms.uFlowSpeed.value = reduced ? 1 : mood.nums.blobSpeed;
+      uniforms.uHueShift.value = mood.effect === 'hue-cycle' || mood.effect === 'fold' ? 1 : 0;
+      const blobScaleBase = 0.82 * (mood.fx.blobScale || 1);
       halo.material.color.setRGB(
         mood.colors.haze[0],
         mood.colors.haze[1],
@@ -148,9 +151,9 @@ export function createHeroBlob(scene: THREE.Scene): HeroBlob {
       const effectiveSplash = Math.max(splash, spinGlow * 0.9);
       uniforms.uSplash.value = effectiveSplash;
       if (spinGlow > 0.001) {
-        blob.scale.set(0.82 * (1 + 0.24 * spinGlow), 0.82 * (1 - 0.07 * spinGlow), 0.82);
+        blob.scale.set(blobScaleBase * (1 + 0.24 * spinGlow), blobScaleBase * (1 - 0.07 * spinGlow), blobScaleBase);
       } else {
-        blob.scale.setScalar(0.82);
+        blob.scale.setScalar(blobScaleBase);
       }
       halo.material.opacity = 0.5 + effectiveSplash * 0.22;
       const hs = 9 + effectiveSplash * 1.4 + spinGlow * 1.2;

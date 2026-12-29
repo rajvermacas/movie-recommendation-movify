@@ -198,6 +198,10 @@ function tmdbDetailsFetch(): typeof fetch {
       title: 'Parasite',
       keywords: { keywords: [{ name: 'heist' }, { name: 'satire' }] },
     },
+    42424242: {
+      title: 'Fake Film',
+      keywords: { keywords: [{ name: 'heist' }] },
+    },
     27205: {
       title: 'Inception',
       keywords: { keywords: [{ name: 'dream' }] },
@@ -253,7 +257,7 @@ describe('vibes API and TMDB keywords', () => {
         modelFactory: () => model,
       });
 
-      const before = (await (await app.request('http://127.0.0.1:8788/api/title/movie/496243')).json()) as {
+      const before = (await (await app.request('http://127.0.0.1:8788/api/title/movie/42424242')).json()) as {
         vibes: unknown;
       };
       assert.equal(before.vibes, null);
@@ -265,14 +269,14 @@ describe('vibes API and TMDB keywords', () => {
       assert.equal(list.vibes[0]!.id, 'mystery');
       assert.ok(list.vibes.every((v) => v.label && v.definition && v.examples.length === 2));
 
-      const tagged = await app.request('http://127.0.0.1:8788/api/vibes?refs=movie:496243,tv:999999');
+      const tagged = await app.request('http://127.0.0.1:8788/api/vibes?refs=movie:42424242,tv:999999');
       assert.equal(tagged.status, 200);
       const taggedBody = (await tagged.json()) as { vibes: Record<string, { lead: string; source: string }> };
-      assert.equal(taggedBody.vibes['movie:496243']?.lead, 'heist');
-      assert.equal(taggedBody.vibes['movie:496243']?.source, 'ai');
+      assert.equal(taggedBody.vibes['movie:42424242']?.lead, 'heist');
+      assert.equal(taggedBody.vibes['movie:42424242']?.source, 'ai');
       assert.equal(taggedBody.vibes['tv:999999'], undefined, 'unknown title omitted, not guessed');
 
-      const after = (await (await app.request('http://127.0.0.1:8788/api/title/movie/496243')).json()) as {
+      const after = (await (await app.request('http://127.0.0.1:8788/api/title/movie/42424242')).json()) as {
         vibes: { lead: string; source: string } | null;
       };
       assert.equal(after.vibes?.lead, 'heist');

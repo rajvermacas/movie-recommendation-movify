@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { bumpTasteVersion, getAboutState, setAboutContext } from '../about';
 import type {
   AgentEvent,
   ChatMessage,
@@ -23,6 +24,8 @@ type Params = {
   activeCategoryLabel?: string | null;
   activeView: 'galaxy' | 'vault';
   inPerson: boolean;
+  selectedPersonId?: number | null;
+  selectedPersonName?: string | null;
   selectedItem: StageTitle | null;
   stageTitles: StageTitle[];
   onAction: (name: string, args: Record<string, unknown>) => void;
@@ -36,6 +39,8 @@ export function useChat({
   activeCategoryLabel = null,
   activeView,
   inPerson,
+  selectedPersonId,
+  selectedPersonName,
   selectedItem,
   stageTitles,
   onAction,
@@ -47,6 +52,20 @@ export function useChat({
   const [chatDraft, setChatDraft] = useState('');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatBusy, setChatBusy] = useState(false);
+
+  useEffect(() => {
+    setAboutContext({
+      title: selectedItem?.title ?? null,
+      titleType: (selectedItem?.type as MediaType | undefined) ?? null,
+      titleId: selectedItem?.id ?? null,
+      ...(selectedPersonId !== undefined ? { personId: selectedPersonId } : {}),
+      ...(selectedPersonName !== undefined ? { personName: selectedPersonName } : {}),
+      view: selectedItem ? 'title' : inPerson ? 'person' : activeView === 'vault' ? 'vault' : 'stage',
+      activeMood,
+      activeView,
+      inPerson,
+    });
+  }, [activeMood, activeView, inPerson, selectedItem, selectedPersonId, selectedPersonName]);
 
   const conversationIdRef = useRef<string>(makeConversationId());
   const chatAbortRef = useRef<AbortController | null>(null);
@@ -97,23 +116,28 @@ export function useChat({
       const ctrl = new AbortController();
       chatAbortRef.current = ctrl;
 
+      const aboutCleared = getAboutState().cleared;
       const uiState: UIState = {
-        view: selectedItem
-          ? 'title'
-          : inPerson
-            ? 'person'
-            : activeView === 'vault'
-              ? 'vault'
-              : 'stage',
+        view: aboutCleared
+          ? activeView === 'vault' ? 'vault' : 'stage'
+          : selectedItem
+            ? 'title'
+            : inPerson
+              ? 'person'
+              : activeView === 'vault'
+                ? 'vault'
+                : 'stage',
         activeMood: activeCategoryLabel
           ? activeCategoryLabel.slice(0, 40)
           : activeMood,
-        ...(selectedItem
+        ...(!aboutCleared && selectedItem
           ? {
               selectedTitleType: selectedItem.type as MediaType,
               selectedTitleId: selectedItem.id,
             }
           : {}),
+        ...(!aboutCleared && selectedPersonId ? { selectedPersonId } : {}),
+        ...(!aboutCleared && !selectedPersonId && selectedPersonName ? { selectedPersonName } : {}),
         visibleTitleIds: stageTitles.slice(0, 20).map((t) => t.id),
       };
 
@@ -136,6 +160,7 @@ export function useChat({
             onAction(ev.name, ev.args);
             break;
           case 'memory':
+            bumpTasteVersion();
             onMemoryChange(ev.change);
             if (ev.change.entry && (ev.change.action === 'added' || ev.change.action === 'replaced')) {
               const entry = ev.change.entry;
@@ -226,6 +251,8 @@ export function useChat({
       onOpenChatPrep,
       onPulse,
       selectedItem,
+      selectedPersonId,
+      selectedPersonName,
       stageTitles,
     ],
   );

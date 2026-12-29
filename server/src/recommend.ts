@@ -608,6 +608,7 @@ export function selectForView(
     excludeRefs?: readonly string[];
     category?: { genreId?: number | null; mood?: Mood | null; vibe?: VibeId | null };
     getCachedVibes?: (type: MediaType, id: number) => TitleVibes | null;
+    confirmedVibes?: ReadonlyMap<string, TitleVibes>;
     now?: Date;
   },
 ): { titles: HomeTitle[]; picked: RankedCandidate[]; recycled: boolean } {
@@ -623,6 +624,7 @@ export function selectForView(
     alreadyTaken: new Set(shown),
     category: opts.category,
     getCachedVibes: opts.getCachedVibes,
+    confirmedVibes: opts.confirmedVibes,
     cutoffYear,
     todayIso,
     maxPerFranchise: 2,
@@ -637,6 +639,7 @@ export function selectForView(
     groups: result.groups,
     category: opts.category,
     getCachedVibes: opts.getCachedVibes,
+    confirmedVibes: opts.confirmedVibes,
     cutoffYear,
     todayIso,
     maxPerFranchise: 2,

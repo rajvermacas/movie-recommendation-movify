@@ -2,6 +2,9 @@ import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { serverLog } from './debugLog.ts';
+
+let cacheHitCount = 0;
 
 const SERVER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const DEFAULT_DB_PATH = resolve(SERVER_DIR, 'data', 'movify.db');
@@ -118,6 +121,7 @@ export function cacheGet<T>(db: DatabaseSync, key: string, now: number = Date.no
     return undefined;
   }
 
+  if (++cacheHitCount >= 50) { serverLog('cache.hits-summary', { hits: cacheHitCount }); cacheHitCount = 0; }
   try {
     return JSON.parse(row.value) as T;
   } catch {

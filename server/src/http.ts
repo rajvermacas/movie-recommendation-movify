@@ -1,3 +1,5 @@
+import { serverLog } from './debugLog.ts';
+
 export class UpstreamError extends Error {
   readonly status: number;
   readonly code: 'not_configured' | 'rate_limited' | 'timeout' | 'upstream' | 'invalid_response';
@@ -49,6 +51,7 @@ function logUpstreamFailure(
   code: string,
 ): void {
   // Path only: never log the query string (it can carry API keys).
+  serverLog('upstream', { service, host, path, status, code, retries: 0 });
   console.error(`[upstream] service=${service} host=${host} path=${path} status=${status} code=${code}`);
 }
 
@@ -121,6 +124,7 @@ export async function fetchJson(options: FetchJsonOptions): Promise<unknown> {
   const maxRetries429 = options.maxRetries429 ?? 1;
 
   for (let attempt = 0; attempt <= maxRetries429; attempt += 1) {
+    const started = Date.now();
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const signal = options.signal
       ? AbortSignal.any([options.signal, timeoutSignal])
@@ -184,6 +188,7 @@ export async function fetchJson(options: FetchJsonOptions): Promise<unknown> {
       );
     }
 
+    serverLog('upstream', { service: serviceName(options.allowedHost), host: options.allowedHost, path: parsed.pathname, status: response.status, ms: Date.now() - started, retries: attempt });
     try {
       return await response.json();
     } catch {

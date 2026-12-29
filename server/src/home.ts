@@ -43,7 +43,14 @@ import type { RecommendCache, RecommendTmdbDeps } from './recommend.ts';
 import { isTitleReleased, scoreCandidates, selectFromRanked } from './recommend-score.ts';
 import type { RankedCandidate } from './recommend-score.ts';
 import type { DiscoverParams, MediaType, TitleCard, TitleDetails, TmdbKeyword } from './tools/tmdb.ts';
-import { VIBE_GENRE_FALLBACK, VIBE_KEYWORD_TERMS } from './vibes.ts';
+import { VIBE_GENRE_FALLBACK } from './vibes.ts';
+import {
+  applyVibeConfirmation,
+  resolveVibeExampleCards,
+  resolveVibeKeywords,
+  seedBuckets,
+  tagCardsWithDeadline,
+} from './vibe-category.ts';
 import type { TitleVibes, VibeId, VibeTagger } from './vibes.ts';
 
 export {
@@ -386,7 +393,14 @@ export type BuildHomeInput = {
   getTitleDetails?: TitleDetailsResolver;
   titleDetails?: TitleDetailsResolver;
   searchKeywords?: (query: string, signal?: AbortSignal) => Promise<readonly TmdbKeyword[]>;
+  searchTitles?: (query: string, signal?: AbortSignal) => Promise<readonly TitleCard[]>;
+  /** AI suggestions for a vibe, already verified against TMDB (exact title+year). */
+  suggestVibeTitles?: (vibe: VibeId, signal?: AbortSignal) => Promise<readonly TitleCard[]>;
   tagVibes?: VibeTagger;
+  /** Seed titles confirmed for a vibe (answered from memory, no TMDB call). */
+  seedCardsForVibe?: (vibe: VibeId) => TitleCard[];
+  /** Test hook: first-answer budget for vibe tagging in fresh rounds. */
+  vibeDeadlineMs?: number;
   /** Recommendation engine hooks (when present, powers full personalized ranking). */
   getTitleRecommendations?: RecommendTmdbDeps['getTitleRecommendations'];
   getTitleSimilar?: RecommendTmdbDeps['getTitleSimilar'];
@@ -491,25 +505,6 @@ function asFullDetailsResolver(
   };
 }
 
-async function resolveVibeKeywords(
-  vibe: VibeId | null | undefined,
-  searchKeywords: BuildHomeInput['searchKeywords'],
-  signal?: AbortSignal,
-): Promise<string | undefined> {
-  if (!vibe || !searchKeywords) return undefined;
-  const terms = VIBE_KEYWORD_TERMS[vibe] ?? [];
-  const fold = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
-  const settledTerms = await mapWithConcurrency(terms, 3, (term) => searchKeywords(term, signal));
-  const ids: number[] = [];
-  terms.forEach((term, i) => {
-    const result = settledTerms[i];
-    if (result?.status !== 'fulfilled') return;
-    const hit = result.value.find((k) => fold(k.name) === fold(term));
-    if (hit && !ids.includes(hit.id)) ids.push(hit.id);
-  });
-  return ids.length > 0 ? ids.join('|') : undefined;
-}
-
 async function buildDiscoverBuckets(
   input: BuildHomeInput,
   now: Date,
@@ -553,6 +548,8 @@ async function buildHomeFeedInternal(
   input: BuildHomeInput,
   mode: InternalMode = {},
 ): Promise<HomeFeed & { fresh?: FreshHomeFeed }> {
+  const requestStartedAt = Date.now();
+  const vibeDeadline = requestStartedAt + (input.vibeDeadlineMs ?? 3500);
   const now = input.now ?? new Date();
   const dayKey = now.toISOString().slice(0, 10);
   const cutoffYear = Number(dayKey.slice(0, 4)) - 2;
@@ -610,12 +607,26 @@ async function buildHomeFeedInternal(
         const categoryOut = categoryOutput(category);
         const hasCategory = Boolean(category && (category.genreId != null || category.mood != null || category.vibe != null));
 
+        const confirmedVibes = new Map<string, TitleVibes>();
+        if (category?.vibe) {
+          // Rec-pool titles confirm from CACHE only here: the AI budget goes
+          // to the vibe-discovered candidates below, and background warming
+          // keeps adding cached tags for the next call.
+          const shownSet0 = new Set(shownRefs);
+          for (const c of recResult.scoreResult.ranked) {
+            if (shownSet0.has(c.ref) || titleExclusionRefs.has(c.ref)) continue;
+            const cached = input.getCachedVibes?.(c.card.type, c.card.id);
+            if (cached) confirmedVibes.set(c.ref, cached);
+          }
+        }
+
         const primary = selectForView(recResult, {
           view: mode.view,
           limit,
           excludeRefs: shownRefs,
           category,
           getCachedVibes: input.getCachedVibes,
+          confirmedVibes,
           now,
         });
 
@@ -631,35 +642,73 @@ async function buildHomeFeedInternal(
               mode.view === 'galaxy' &&
               category?.genreId != null &&
               [10751, 16, 10762].includes(category.genreId);
-            const buckets = await buildDiscoverBuckets(
-              input,
-              now,
-              prefs.likesKidsAnimation || explicitKidsGenre,
-              mode,
-            );
+            // Seed-first: with >=12 seeded titles for this vibe, answer from
+            // memory at once and skip the discover fetch entirely.
+            const seedCardsEarly = category?.vibe ? (input.seedCardsForVibe?.(category.vibe) ?? []) : [];
+            const seedReady = seedCardsEarly.length >= 12;
+            const buckets: Bucket[] =
+              category?.vibe && seedReady
+                ? []
+                : await buildDiscoverBuckets(
+                    input,
+                    now,
+                    prefs.likesKidsAnimation || explicitKidsGenre,
+                    mode,
+                  );
             const extraCards: TitleCard[] = [];
             const seenExtra = new Set<string>();
-            for (const b of buckets) {
-              if (b.section !== mode.view) continue;
-              for (const c of b.items) {
+            // Round-robin across buckets so the tagging budget covers every
+            // language/type bucket, not just the first ones.
+            const extraBuckets = buckets.filter((b) => b.section === mode.view);
+            const extraPointers = new Map<Bucket, number>(extraBuckets.map((b) => [b, 0]));
+            let extraProgressed = true;
+            while (extraProgressed) {
+              extraProgressed = false;
+              for (const b of extraBuckets) {
+                const idx = extraPointers.get(b) ?? 0;
+                if (idx >= b.items.length) continue;
+                extraPointers.set(b, idx + 1);
+                extraProgressed = true;
+                const c = b.items[idx]!;
                 const ref = `${c.type}:${c.id}`;
                 if (seenExtra.has(ref)) continue;
                 seenExtra.add(ref);
                 extraCards.push(c);
               }
             }
-            if (category?.vibe && input.tagVibes) {
-              try {
-                const tags = await input.tagVibes(extraCards.slice(0, 80), input.signal);
-                const confirmed = extraCards.filter((c) => {
-                  const tag = tags.get(`${c.type}:${c.id}`);
-                  return tag != null && (tag.lead === category.vibe || tag.supporting.some((s) => s.id === category.vibe && s.strength >= 0.5));
-                });
-                extraCards.length = 0;
-                extraCards.push(...confirmed);
-              } catch {
-                // Keep discovered candidates if tagger fails.
+            if (category?.vibe) {
+              // Catalogue examples and seed titles join the tagging pool
+              // first; strict selection below leaves out anything unconfirmed.
+              const exampleCards = seedReady
+                ? []
+                : await resolveVibeExampleCards(input, category.vibe, input.signal);
+              const seedCards = seedCardsEarly;
+              for (const c of seedCards) {
+                const ref = `${c.type}:${c.id}`;
+                if (!seenExtra.has(ref)) {
+                  seenExtra.add(ref);
+                  extraCards.push(c);
+                }
               }
+              const toTag: TitleCard[] = [];
+              const toTagRefs = new Set<string>();
+              for (const c of [...exampleCards, ...seedCards, ...extraCards]) {
+                const ref = `${c.type}:${c.id}`;
+                if (toTagRefs.has(ref)) continue;
+                toTagRefs.add(ref);
+                toTag.push(c);
+                if (toTag.length >= 80) break;
+              }
+              for (const c of exampleCards) {
+                const ref = `${c.type}:${c.id}`;
+                if (!seenExtra.has(ref)) {
+                  seenExtra.add(ref);
+                  extraCards.push(c);
+                }
+              }
+              // Seed titles are tagged already, so never make the user wait for AI.
+              const tags = await tagCardsWithDeadline(input, toTag, seedReady ? Date.now() : vibeDeadline);
+              for (const [ref, tag] of tags) confirmedVibes.set(ref, tag);
             }
             const rescored = scoreCandidates({
               loved: recResult.lovedProfiles,
@@ -687,12 +736,73 @@ async function buildHomeFeedInternal(
               alreadyTaken: already,
               category,
               getCachedVibes: input.getCachedVibes,
+              confirmedVibes,
               cutoffYear,
               todayIso: dayKey,
               maxPerFranchise: 2,
             });
             titles = [...titles, ...fill.items].slice(0, limit);
             recycled = false;
+
+            // Still short for a vibe: AI suggestions verified against TMDB,
+            // tagged (deadline-bounded) and only confirmed ones may fill.
+            if (category?.vibe && titles.length < 12 && input.suggestVibeTitles) {
+              try {
+                const remaining = vibeDeadline - Date.now();
+                if (remaining > 0) {
+                  const suggestPromise = input.suggestVibeTitles(category.vibe, undefined);
+                  suggestPromise.catch(() => {});
+                  let timer: ReturnType<typeof setTimeout> | undefined;
+                  const timeout = new Promise<never>((_, reject) => {
+                    timer = setTimeout(() => reject(new Error('vibe suggestions deadline')), remaining);
+                  });
+                  let suggested: readonly TitleCard[] = [];
+                  try {
+                    suggested = await Promise.race([suggestPromise, timeout]);
+                  } catch {
+                    suggested = [];
+                  } finally {
+                    if (timer) clearTimeout(timer);
+                  }
+                  if (suggested.length > 0) {
+                    const tags2 = await tagCardsWithDeadline(input, suggested, vibeDeadline);
+                    for (const [ref, tag] of tags2) confirmedVibes.set(ref, tag);
+                    const rescored2 = scoreCandidates({
+                      loved: recResult.lovedProfiles,
+                      disliked: recResult.dislikedProfiles,
+                      directorWorks: recResult.directorWorks,
+                      aiPlan: input.aiPlanOverride !== undefined ? input.aiPlanOverride : input.aiPlanService?.getCached() ?? null,
+                      getCachedVibes: input.getCachedVibes,
+                      avoidedGenreIds: prefs.avoidedGenreIds,
+                      explicitLanguages: prefs.languages,
+                      explicitGenres: prefs.genreIds,
+                      likesKidsAnimation: prefs.likesKidsAnimation,
+                      likedChildrensFranchises: prefs.likedChildrensFranchises,
+                      excludedRefs: titleExclusionRefs,
+                      excludedNames: titleExclusionNames,
+                      extraCandidates: [...suggested],
+                    });
+                    const taken3 = new Set<string>([...shownRefs, ...titles.map((t) => `${t.type}:${t.id}`)]);
+                    const fill3 = selectFromRanked(rescored2.ranked, {
+                      section: mode.view,
+                      limit: limit - titles.length,
+                      tvRatio: rescored2.tvRatio,
+                      groups: rescored2.groups,
+                      alreadyTaken: taken3,
+                      category,
+                      getCachedVibes: input.getCachedVibes,
+                      confirmedVibes,
+                      cutoffYear,
+                      todayIso: dayKey,
+                      maxPerFranchise: 2,
+                    });
+                    titles = [...titles, ...fill3.items].slice(0, limit);
+                  }
+                }
+              } catch {
+                // Suggestions are a bonus fill source only.
+              }
+            }
 
             if (category?.genreId != null && category.mood && titles.length < 8) {
               relaxed = true;
@@ -717,6 +827,8 @@ async function buildHomeFeedInternal(
         }
 
         if (titles.length > 0) {
+          const shownSetFinal = new Set(shownRefs);
+          recycled = titles.some((t) => shownSetFinal.has(`${t.type}:${t.id}`));
           return {
             galaxy: [],
             vault: [],
@@ -778,12 +890,17 @@ async function buildHomeFeedInternal(
     mode.category?.genreId != null &&
     [10751, 16, 10762].includes(mode.category.genreId);
 
-  const buckets = await buildDiscoverBuckets(
-    input,
-    now,
-    prefs.likesKidsAnimation || explicitKidsGenre,
-    mode,
-  );
+  // Seed-first for vibe rounds: with >=12 seeded titles the answer comes
+  // from memory at once (no discover fetch); tagging new titles is left to
+  // the background confirmation below / warming, never delaying this answer.
+  const seedCards =
+    mode.view && mode.category?.vibe && input.seedCardsForVibe
+      ? input.seedCardsForVibe(mode.category.vibe)
+      : [];
+  const buckets: Bucket[] =
+    mode.view && mode.category?.vibe && seedCards.length >= 12
+      ? seedBuckets(seedCards, mode.view)
+      : await buildDiscoverBuckets(input, now, prefs.likesKidsAnimation || explicitKidsGenre, mode);
 
   // Inject blend recommendation cards into matching language/type buckets when 1..4 loved.
   if (blendExtras.length > 0) {
@@ -799,44 +916,16 @@ async function buildHomeFeedInternal(
     }
   }
 
-  if (mode.view && mode.category?.vibe && input.tagVibes) {
-    const vibe = mode.category.vibe;
-    const sectionBuckets = buckets.filter((b) => b.section === mode.view);
-    const candidates: TitleCard[] = [];
-    const candidateRefs = new Set<string>();
-    const pointers = new Map<Bucket, number>(sectionBuckets.map((b) => [b, 0]));
-    let progressed = true;
-    while (progressed && candidates.length < 80) {
-      progressed = false;
-      for (const bucket of sectionBuckets) {
-        const idx = pointers.get(bucket) ?? 0;
-        if (idx >= bucket.items.length) continue;
-        pointers.set(bucket, idx + 1);
-        progressed = true;
-        const card = bucket.items[idx]!;
-        const ref = `${card.type}:${card.id}`;
-        if (!candidateRefs.has(ref)) {
-          candidateRefs.add(ref);
-          candidates.push(card);
-          if (candidates.length >= 80) break;
-        }
-      }
-    }
-    try {
-      const tags = await input.tagVibes(candidates, input.signal);
-      const confirmed = (card: TitleCard) => {
-        const tag = tags.get(`${card.type}:${card.id}`);
-        return (
-          tag != null &&
-          (tag.lead === vibe || tag.supporting.some((s) => s.id === vibe && s.strength >= 0.5))
-        );
-      };
-      for (const bucket of buckets) {
-        if (bucket.section === mode.view) bucket.items = bucket.items.filter(confirmed);
-      }
-    } catch {
-      // Tagger failure: keep keyword/genre-discovered candidates.
-    }
+  let confirmedVibeTags: Map<string, TitleVibes> | undefined;
+  if (mode.view && mode.category?.vibe) {
+    confirmedVibeTags = await applyVibeConfirmation(
+      input,
+      buckets,
+      mode.category.vibe,
+      mode.view,
+      vibeDeadline,
+      input.signal,
+    );
   }
 
   type SelectOpts = { seedKey?: string; recycleRefs?: readonly string[]; category?: HomeCategoryFilter };
@@ -849,7 +938,8 @@ async function buildHomeFeedInternal(
   ) => {
     const seedBase = selectOpts?.seedKey ? `${dayKey}:${selectOpts.seedKey}` : dayKey;
     const category = selectOpts?.category;
-    const categoryChosen = category != null && (category.genreId != null || category.mood != null);
+    const categoryChosen =
+      category != null && (category.genreId != null || category.mood != null || category.vibe != null);
     const catKidsGenre =
       category?.genreId != null && [10751, 16, 10762].includes(category.genreId);
     const eligible = (bucket: Bucket, card: TitleCard) => {
@@ -864,6 +954,17 @@ async function buildHomeFeedInternal(
         if (!explicitGenreIds || !card.genreIds.some((g) => explicitGenreIds.includes(g))) return false;
       }
       if (category?.mood && moodFor(card.genreIds) !== category.mood) return false;
+      if (category?.vibe) {
+        // Unknown is NOT a match: tag it (above) or leave it out.
+        const tag =
+          confirmedVibeTags?.get(ref) ?? input.getCachedVibes?.(card.type, card.id);
+        if (
+          !tag ||
+          (tag.lead !== category.vibe &&
+            !tag.supporting.some((s) => s.id === category.vibe && s.strength >= 0.5))
+        )
+          return false;
+      }
       if (card.genreIds.some((g) => EXCLUDED_GENRE_ID_SET.has(g))) {
         const excludedPresent = card.genreIds.filter((g) => EXCLUDED_GENRE_ID_SET.has(g));
         const explicitCovers = excludedPresent.every((g) => explicitGenreIds?.includes(g) ?? false);
@@ -943,6 +1044,16 @@ async function buildHomeFeedInternal(
           if (prefs.moods.has(mood)) s += 1;
           const moodWeight = prefs.moodWeights.get(mood) ?? 0;
           if (moodWeight > 0) s += Math.min(1, moodWeight * 0.5);
+          if (category?.vibe) {
+            const tag = confirmedVibeTags?.get(ref) ?? input.getCachedVibes?.(card.type, card.id);
+            if (tag) {
+              if (tag.lead === category.vibe) s += 4;
+              else {
+                const sup = tag.supporting.find((x) => x.id === category.vibe);
+                if (sup && sup.strength >= 0.5) s += 2 + sup.strength;
+              }
+            }
+          }
           if (section === 'vault') {
             if (card.genreIds.some((g) => (VAULT_CORE_GENRES as readonly number[]).includes(g))) s += 2;
             else if (card.genreIds.includes(18)) s += 1;

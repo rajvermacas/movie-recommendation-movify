@@ -10,6 +10,8 @@
     "start": "node --env-file-if-exists=../.env src/index.ts",
     "check:ai": "node --env-file-if-exists=../.env scripts/check-ai.ts",
     "check:vibes": "node --env-file-if-exists=../.env scripts/check-vibes.ts",
+    "build:vibe-seed": "node --env-file-if-exists=../.env scripts/build-vibe-seed.ts",
+    "debug:report": "node scripts/debug-report.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test 'test/**/*.test.ts'"
   },

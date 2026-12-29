@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { dirname as pathDirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
@@ -15,16 +15,21 @@ import { createTmdbClient } from './tools/tmdb.ts';
 import { createRatingsClient } from './tools/ratings.ts';
 import { createWebClient } from './tools/web.ts';
 import { runAgent, uiStateSchema } from './agent.ts';
+import { resolveOpenContext } from './openContext.ts';
+import { createSuggestionsService } from './suggestions.ts';
+import type { OpenState } from './openContext.ts';
 import type { AgentEvent } from './agent.ts';
 import { UpstreamError } from './http.ts';
 import { MOODS, buildFreshHomeFeed, buildHomeFeed, isKnownGenreId, moodFor, parseTitleRef } from './home.ts';
 import type { Mood } from './home.ts';
 import { createSynopsisService } from './synopsis.ts';
-import { VIBES, createVibesService, isVibeId, vibeLabel, vibeRefKey } from './vibes.ts';
+import { COMMON_VIBES, VIBES, createVibesService, isVibeId, vibeLabel, vibeRefKey } from './vibes.ts';
+import { loadVibeSeed, seedCardsForVibe, seedTag } from './vibe-category.ts';
 import type { TitleCard } from './tools/tmdb.ts';
 import type { VibeTagInput } from './vibes.ts';
 import { createAiTastePlanService } from './recommend-ai.ts';
 import { computeRecommendations, createRecommendCache, formatForYouPicks, selectForView } from './recommend.ts';
+import { initServerLogger, logContext, serverLog, validOrNewId } from './debugLog.ts';
 import type { ForYouQuery, ForYouResult } from './agent.ts';
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -79,11 +84,17 @@ export type AppDeps = {
   fetchImpl?: typeof fetch;
   modelFactory?: ModelFactory;
   maxAgentSteps?: number;
+  /** Warm the vibe cache in the background shortly after startup (real server only). */
+  warmOnStart?: boolean;
+  logDir?: string;
 };
 
 export function createApp(deps: AppDeps): Hono {
   const app = new Hono();
   const secrets = collectSecrets(deps.config);
+  if (deps.logDir || process.env.LOG_DIR) {
+    initServerLogger(deps.logDir ?? process.env.LOG_DIR, secrets);
+  }
   const memory = createMemory(deps.db);
   const tmdb = createTmdbClient({
     apiToken: deps.config.tmdbApiToken,
@@ -115,11 +126,21 @@ export function createApp(deps: AppDeps): Hono {
     // Small synopses do not need deep reasoning.
     providerOptions: lowReasoningProviderOptions,
   });
-  const vibesService = createVibesService({
+  const suggestionsService = createSuggestionsService({
     db: deps.db,
     modelFactory,
     providerOptions: lowReasoningProviderOptions,
   });
+  const vibesService = createVibesService({
+    db: deps.db,
+    modelFactory,
+    providerOptions: lowReasoningProviderOptions,
+    // Live single-title tagging: small batches so a card's vibe lands in ~3s.
+    batchSize: 4,
+  });
+  const vibeSeed = loadVibeSeed();
+  const getAnyCachedVibes = (type: 'movie' | 'tv', id: number) =>
+    vibesService.getCached(type, id) ?? seedTag(vibeSeed, type, id);
   const recommendCache = createRecommendCache(deps.db);
   const aiPlanService = createAiTastePlanService({
     db: deps.db,
@@ -146,6 +167,22 @@ export function createApp(deps: AppDeps): Hono {
     }
   }
 
+  const foldTitle = (s: string) =>
+    s.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
+
+  const suggestVibeTitlesFor = (vibe: import('./vibes.ts').VibeId, signal?: AbortSignal) =>
+    vibesService.suggestTitlesForVibe(
+      vibe,
+      async (title, year, type) => {
+        const results = await tmdb.searchTitles(title, { type: 'multi', limit: 10, signal });
+        const exact = results
+          .filter((r) => foldTitle(r.title) === foldTitle(title) && r.type === type && r.year === String(year))
+          .sort((a, b) => b.votes - a.votes);
+        return exact[0] ?? null;
+      },
+      signal,
+    );
+
   const tagVibesForCards = async (cards: readonly TitleCard[], signal?: AbortSignal) => {
     const inputs: VibeTagInput[] = [];
     for (let i = 0; i < cards.length; i += 3) {
@@ -171,10 +208,13 @@ export function createApp(deps: AppDeps): Hono {
       getPersonCreditCards: (personId: number, s?: AbortSignal, ttlMs?: number) =>
         tmdb.getPersonCreditCards(personId, s, ttlMs),
       recommendCache,
-      getCachedVibes: (type: 'movie' | 'tv', id: number) => vibesService.getCached(type, id),
+      getCachedVibes: getAnyCachedVibes,
+      seedCardsForVibe: (vibe: import('./vibes.ts').VibeId) => seedCardsForVibe(vibeSeed, vibe),
       aiPlanService,
       triggerAiRefresh: true,
       searchKeywords: (query: string, s?: AbortSignal) => tmdb.searchKeywords(query, s),
+      searchTitles: (query: string, s?: AbortSignal) => tmdb.searchTitles(query, { type: 'multi', limit: 10, signal: s }),
+      suggestVibeTitles: suggestVibeTitlesFor,
       tagVibes: tagVibesForCards,
       entries: memory.list(),
       excludedRefs: new Set([...excluded.seenRefs, ...excluded.notForMeRefs, ...excluded.lovedRefs]),
@@ -182,6 +222,69 @@ export function createApp(deps: AppDeps): Hono {
       signal,
     };
   };
+
+  // Background vibe warming: tag the current home pool plus examples of the
+  // most common vibes (batch 10, 2 at a time, permanent cache — repeats are
+  // cache hits, so steady-state cost stays near zero). Coalesced by flag.
+  const vibesAiAvailable = Boolean(deps.modelFactory || deps.config.openCodeApiKey);
+  let warmInFlight: Promise<void> | null = null;
+  const warmVibeCache = (): Promise<void> => {
+    if (warmInFlight || !vibesAiAvailable) return warmInFlight ?? Promise.resolve();
+    warmInFlight = (async () => {
+      try {
+        const feed = await buildHomeFeed(homeFeedDeps());
+        const byRef = new Map<string, TitleCard>();
+        for (const card of [...feed.galaxy, ...feed.vault]) {
+          byRef.set(`${card.type}:${card.id}`, card);
+        }
+        for (const vibe of COMMON_VIBES) {
+          const entry = VIBES.find((v) => v.id === vibe);
+          if (!entry) continue;
+          for (const exampleTitle of entry.examples) {
+            try {
+              const results = await tmdb.searchTitles(exampleTitle, { type: 'multi', limit: 10 });
+              const exact = results
+                .filter((r) => foldTitle(r.title) === foldTitle(exampleTitle))
+                .sort((a, b) => b.votes - a.votes);
+              const pick = exact[0];
+              if (pick) byRef.set(`${pick.type}:${pick.id}`, pick);
+            } catch {
+              // Skip this example.
+            }
+          }
+        }
+        const uncached = [...byRef.values()].filter((c) => !vibesService.getCached(c.type, c.id));
+        if (uncached.length > 0) await tagVibesForCards(uncached);
+        // Pre-tag the discover candidates of the most common vibes so a
+        // first ?vibe= request is already warm for them.
+        for (const vibe of COMMON_VIBES) {
+          try {
+            await buildFreshHomeFeed({
+              ...homeFeedDeps(),
+              view: 'galaxy',
+              round: 1,
+              excludeRefs: [],
+              category: { vibe },
+            });
+          } catch {
+            // Skip this vibe; the next warm cycle retries.
+          }
+        }
+      } catch {
+        // Background warming must never break requests.
+      } finally {
+        warmInFlight = null;
+      }
+    })();
+    return warmInFlight;
+  };
+  const scheduleVibeWarm = () => {
+    void warmVibeCache().catch(() => {});
+  };
+  if (deps.warmOnStart) {
+    const timer = setTimeout(scheduleVibeWarm, 3000);
+    timer.unref?.();
+  }
 
   const runForYou = async (query: ForYouQuery, signal?: AbortSignal): Promise<ForYouResult> => {
     const excluded = memory.getExcludedSets();
@@ -236,6 +339,26 @@ export function createApp(deps: AppDeps): Hono {
     return c.json({ error: pub.message }, pub.status as 400);
   });
 
+  // Debug IDs + request log (ALS carries ids through upstream/agent calls)
+  app.use('*', async (c, next) => {
+    const sessionId = validOrNewId(c.req.header('x-movify-session'));
+    const requestId = validOrNewId(c.req.header('x-movify-request'));
+    c.header('x-movify-session', sessionId);
+    c.header('x-movify-request', requestId);
+    const started = Date.now();
+    await logContext.run({ sessionId, requestId }, async () => {
+      await next();
+      const u = new URL(c.req.url);
+      serverLog('request', {
+        method: c.req.method,
+        path: u.pathname,
+        query: Object.fromEntries(u.searchParams),
+        status: c.res.status,
+        ms: Date.now() - started,
+      });
+    });
+  });
+
   // Security middleware: localhost Host & Origin only + body size guard
   app.use('*', async (c, next) => {
     const rawHost = c.req.header('host');
@@ -272,6 +395,7 @@ export function createApp(deps: AppDeps): Hono {
 
   app.delete('/api/taste', (c) => {
     const change = memory.forgetAll();
+    scheduleVibeWarm();
     return c.json(change);
   });
 
@@ -281,6 +405,7 @@ export function createApp(deps: AppDeps): Hono {
     if (!change) {
       return c.json({ error: 'Taste entry not found.' }, 404);
     }
+    scheduleVibeWarm();
     return c.json(change);
   });
 
@@ -311,6 +436,7 @@ export function createApp(deps: AppDeps): Hono {
       return c.json({ error: 'Title not found in TMDB.' }, 404);
     }
 
+    serverLog('reaction', { action: 'add', reaction: parsed.data.reaction, ref: `${card.type}:${card.id}`, title: card.title });
     const change = memory.remember({
       kind: parsed.data.reaction,
       value: card.title,
@@ -319,6 +445,7 @@ export function createApp(deps: AppDeps): Hono {
       source: 'reaction',
       quote: `Reacted ${parsed.data.reaction} to ${card.title}`,
     });
+    scheduleVibeWarm();
     return c.json(
       { ...change, ...memory.getTitleReactionState(`${card.type}:${card.id}`) },
       201,
@@ -353,7 +480,9 @@ export function createApp(deps: AppDeps): Hono {
             ? (['not_for_me'] as const)
             : (['seen'] as const);
     const ref = `${type}:${id}`;
+    serverLog('reaction', { action: 'delete', ref, kinds, reaction: reaction ?? null });
     memory.deleteTitleReaction(ref, kinds);
+    scheduleVibeWarm();
     return c.json(memory.getTitleReactionState(ref));
   });
 
@@ -568,6 +697,20 @@ export function createApp(deps: AppDeps): Hono {
         excludeRefs,
         category: { genreId, mood, vibe },
       });
+      serverLog('home.fresh', {
+        view,
+        round,
+        genreId,
+        mood,
+        vibe,
+        excluded: excludeRefs.length,
+        titles: Array.isArray((fresh as { titles?: unknown }).titles)
+          ? (fresh as { titles: unknown[] }).titles.length
+          : 0,
+        relaxed: (fresh as { relaxed?: unknown }).relaxed ?? null,
+        recycled: (fresh as { recycled?: unknown }).recycled ?? null,
+        personalised: (fresh as { personalised?: unknown }).personalised ?? null,
+      });
       return c.json(fresh);
     } catch (err) {
       const pub = toPublicError(err);
@@ -582,6 +725,11 @@ export function createApp(deps: AppDeps): Hono {
   app.get('/api/home', async (c) => {
     try {
       const home = await buildHomeFeed(homeFeedDeps(c.req.raw.signal));
+      serverLog('home.build', {
+        galaxy: home.galaxy?.length ?? 0,
+        vault: home.vault?.length ?? 0,
+        personalised: Boolean(home.personalised),
+      });
       return c.json(home);
     } catch (err) {
       const pub = toPublicError(err);
@@ -623,7 +771,7 @@ export function createApp(deps: AppDeps): Hono {
         // Raw TMDB overviews can spoil; never send them to the browser.
         overview: '',
         synopsis: synopsisService.getCached(type, id),
-        vibes: vibesService.getCached(type, id),
+        vibes: getAnyCachedVibes(type, id),
         mood: moodFor(details.genreIds, details.rating),
         ratings: ratingsResult,
         ...(ratingsError ? { ratingsError } : {}),
@@ -681,11 +829,19 @@ export function createApp(deps: AppDeps): Hono {
       }
       parsedRefs.push({ ...parsed, ref: `${parsed.type}:${parsed.id}` });
     }
+    // Seed/cached tags answer instantly; only unseeded titles hit the model.
+    const tagged = new Map<string, import('./vibes.ts').TitleVibes>();
+    const unseededRefs: typeof parsedRefs = [];
+    for (const r of parsedRefs) {
+      const seeded = seedTag(vibeSeed, r.type, r.id) ?? vibesService.getCached(r.type, r.id);
+      if (seeded) tagged.set(r.ref, seeded);
+      else unseededRefs.push(r);
+    }
     const inputs: VibeTagInput[] = [];
     const inputByRef = new Map<string, VibeTagInput>();
-    for (let i = 0; i < parsedRefs.length; i += 3) {
+    for (let i = 0; i < unseededRefs.length; i += 3) {
       const chunk = await Promise.all(
-        parsedRefs.slice(i, i + 3).map((r) =>
+        unseededRefs.slice(i, i + 3).map((r) =>
           detailsToVibeInput({ type: r.type, id: r.id } as TitleCard, c.req.raw.signal),
         ),
       );
@@ -696,7 +852,8 @@ export function createApp(deps: AppDeps): Hono {
         }
       }
     }
-    const tagged = await vibesService.tagBatch(inputs);
+    const fresh = await vibesService.tagBatch(inputs);
+    for (const [ref, tag] of fresh) tagged.set(ref, tag);
     const vibes: Record<string, unknown> = {};
     for (const r of parsedRefs) {
       const tag = tagged.get(r.ref);
@@ -719,6 +876,37 @@ export function createApp(deps: AppDeps): Hono {
     } catch (err) {
       const pub = toPublicError(err);
       return c.json({ error: pub.message }, pub.status as 503);
+    }
+  });
+
+  app.get('/api/suggestions', async (c) => {
+    let state: OpenState | undefined;
+    const rawState = c.req.query('state');
+    if (rawState) {
+      try {
+        const parsed = uiStateSchema.safeParse(JSON.parse(rawState));
+        if (parsed.success) state = parsed.data;
+      } catch { state = undefined; }
+    }
+    if (!state) {
+      const t = c.req.query('selectedTitleType');
+      const id = Number(c.req.query('selectedTitleId'));
+      const pid = Number(c.req.query('selectedPersonId'));
+      const viewRaw = c.req.query('view');
+      state = {
+        ...((t === 'movie' || t === 'tv') && Number.isInteger(id) && id > 0 ? { selectedTitleType: t, selectedTitleId: id } : {}),
+        ...(Number.isInteger(pid) && pid > 0 ? { selectedPersonId: pid } : {}),
+        ...(c.req.query('selectedPersonName') ? { selectedPersonName: c.req.query('selectedPersonName')!.slice(0, 120) } : {}),
+        ...(viewRaw === 'stage' || viewRaw === 'title' || viewRaw === 'person' || viewRaw === 'vault' ? { view: viewRaw } : {}),
+        ...(c.req.query('activeMood') ? { activeMood: c.req.query('activeMood')!.slice(0, 40) } : {}),
+      };
+    }
+    try {
+      const open = await resolveOpenContext({ tmdb, memory, ratings: ratings as never, getCachedSynopsis: (t, i) => synopsisService.getCached(t, i), getCachedVibes: (t, i) => vibesService.getCached(t, i) }, state, c.req.raw.signal).catch(() => ({ block: '', titleName: null, titleRef: null, type: null, genres: [], personName: null, summary: {} } as Awaited<ReturnType<typeof resolveOpenContext>>));
+      const suggestions = await suggestionsService.getSuggestions({ state, entries: memory.list(), open });
+      return c.json({ suggestions });
+    } catch {
+      return c.json({ suggestions: [] });
     }
   });
 
@@ -768,7 +956,25 @@ export function createApp(deps: AppDeps): Hono {
         runController.abort(new Error('Client disconnected'));
       });
 
+      const agentStarted = Date.now();
+      let agentSteps = 0;
+      serverLog('agent.run-start', {
+        conversationId,
+        messageLength: parsed.data.message.length,
+        view: parsed.data.state?.view ?? null,
+      });
       const emit = async (event: AgentEvent) => {
+        if (event.type === 'memory') scheduleVibeWarm();
+        if (event.type === 'step') {
+          agentSteps++;
+          serverLog('agent.step', { conversationId, tool: event.tool, label: event.label, step: agentSteps, ms: Date.now() - agentStarted });
+        } else if (event.type === 'action') {
+          serverLog('agent.action', { conversationId, name: event.name, args: event.args });
+        } else if (event.type === 'message') {
+          serverLog('agent.final', { conversationId, ms: Date.now() - agentStarted, steps: agentSteps, titles: event.titles?.length ?? 0 });
+        } else if (event.type === 'error') {
+          serverLog('agent.error', { conversationId, ms: Date.now() - agentStarted, steps: agentSteps, error: event.message });
+        }
         if (stream.aborted || stream.closed) return;
         await stream.writeSSE({ data: JSON.stringify(event) });
       };
@@ -783,6 +989,8 @@ export function createApp(deps: AppDeps): Hono {
             web,
             forYou: runForYou,
             providerOptions: getReasoningProviderOptions(deps.config),
+            getCachedSynopsis: (t, i) => synopsisService.getCached(t, i),
+            getCachedVibes: (t, i) => vibesService.getCached(t, i),
             secrets,
             maxSteps: deps.maxAgentSteps,
           },
@@ -794,7 +1002,22 @@ export function createApp(deps: AppDeps): Hono {
             emit,
           },
         );
+      } catch (err) {
+        serverLog('agent.error', {
+          conversationId,
+          ms: Date.now() - agentStarted,
+          steps: agentSteps,
+          error: err instanceof Error ? err.message : String(err),
+          stack: err instanceof Error ? err.stack : undefined,
+        });
+        throw err;
       } finally {
+        serverLog('agent.run-finish', {
+          conversationId,
+          ms: Date.now() - agentStarted,
+          steps: agentSteps,
+          finishReason: 'done',
+        });
         c.req.raw.signal.removeEventListener('abort', onReqAbort);
         activeRuns.delete(conversationId);
       }
@@ -807,8 +1030,17 @@ export function createApp(deps: AppDeps): Hono {
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const config = loadConfig();
+  const serverDir = resolve(pathDirname(fileURLToPath(import.meta.url)), '..');
+  const logDir = resolve(process.env.LOG_DIR ?? join(serverDir, 'logs'));
+  initServerLogger(logDir, collectSecrets(config));
+  serverLog('server.start', {
+    version: process.env.MOVIFY_BUILD ?? 'dev',
+    port: config.port,
+    configured: getConfigStatus(config),
+    logDir,
+  });
   const db = openDatabase();
-  const app = createApp({ config, db });
+  const app = createApp({ config, db, warmOnStart: true, logDir });
 
   serve(
     {

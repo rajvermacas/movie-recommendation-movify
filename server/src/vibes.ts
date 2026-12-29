@@ -85,6 +85,13 @@ export type VibeId = (typeof VIBES)[number]['id'];
 
 export const VIBE_IDS: readonly VibeId[] = VIBES.map((v) => v.id);
 
+/** Vibes warmed in the background after start and after taste changes. */
+export const COMMON_VIBES: readonly VibeId[] = [
+  'mystery', 'crime', 'organized-crime', 'romantic', 'wild', 'feel-good',
+  'mind-bending', 'psychological', 'dark-comedy', 'revenge', 'space', 'supernatural',
+  'heist', 'slow-burn', 'tearjerker', 'epic',
+];
+
 export function isVibeId(value: string): value is VibeId {
   return (VIBE_IDS as readonly string[]).includes(value);
 }
@@ -345,11 +352,11 @@ export function fallbackTagTitle(input: VibeTagInput): TitleVibes {
   return { lead, supporting, mood: fallbackMood(input.genres), source: 'fallback' };
 }
 
-const VIBES_PROMPT_VERSION = 'vibes-v2';
+export const VIBES_PROMPT_VERSION = 'vibes-v2';
 const PERMANENT_TTL_MS = 100 * 365.25 * 24 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 20_000;
-const BATCH_SIZE = 10;
-const MAX_CONCURRENT_BATCHES = 2;
+const DEFAULT_BATCH_SIZE = 10;
+const DEFAULT_MAX_CONCURRENT_BATCHES = 2;
 
 export type VibeBatchStats = {
   titles: number;
@@ -364,6 +371,10 @@ export type VibesServiceDeps = {
   providerOptions?: Parameters<typeof generateText>[0]['providerOptions'];
   timeoutMs?: number;
   onBatchStats?: (stats: VibeBatchStats) => void;
+  /** Titles per model call (live single-title tagging uses at most 4). */
+  batchSize?: number;
+  /** Concurrent model calls (live default 2; the seed script uses 4). */
+  maxConcurrentBatches?: number;
 };
 
 function vibesCacheKey(type: MediaType, id: number): string {
@@ -470,12 +481,14 @@ function parseBatchOutput(raw: string, inputs: readonly VibeTagInput[]): Map<str
 
 export function createVibesService(deps: VibesServiceDeps) {
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const batchSize = Math.min(10, Math.max(1, deps.batchSize ?? DEFAULT_BATCH_SIZE));
+  const maxConcurrentBatches = Math.min(4, Math.max(1, deps.maxConcurrentBatches ?? DEFAULT_MAX_CONCURRENT_BATCHES));
   const inFlight = new Map<string, Promise<TitleVibes>>();
   let activeBatches = 0;
   const batchWaiters: Array<() => void> = [];
 
   async function acquireBatchSlot(): Promise<void> {
-    if (activeBatches < MAX_CONCURRENT_BATCHES) {
+    if (activeBatches < maxConcurrentBatches) {
       activeBatches += 1;
       return;
     }
@@ -538,7 +551,7 @@ export function createVibesService(deps: VibesServiceDeps) {
     if (missing.length === 0) return out;
 
     const chunks: VibeTagInput[][] = [];
-    for (let i = 0; i < missing.length; i += BATCH_SIZE) chunks.push(missing.slice(i, i + BATCH_SIZE));
+    for (let i = 0; i < missing.length; i += batchSize) chunks.push(missing.slice(i, i + batchSize));
     const settled = await Promise.allSettled(chunks.map((chunk) => generateBatch(chunk)));
     settled.forEach((result, chunkIndex) => {
       const chunk = chunks[chunkIndex]!;
@@ -575,6 +588,98 @@ export function createVibesService(deps: VibesServiceDeps) {
     return promise;
   }
 
+  const suggestionInFlight = new Map<VibeId, Promise<TitleCard[]>>();
+
+  /**
+   * Ask the model for well-known titles that strongly embody a vibe, then
+   * verify each against TMDB (exact title + year) via the caller's verifier.
+   * The raw suggestion list is cached permanently per vibe; verification
+   * (TMDB search, itself cached upstream) runs on every call.
+   */
+  function suggestTitlesForVibe(
+    vibe: VibeId,
+    verify: (title: string, year: number, type: MediaType) => Promise<TitleCard | null>,
+    signal?: AbortSignal,
+  ): Promise<TitleCard[]> {
+    const existing = suggestionInFlight.get(vibe);
+    if (existing) return existing;
+    const promise = (async () => {
+      const cacheKey = `vibe-suggestions:v1:${vibe}`;
+      let suggestions = cacheGet<Array<{ title: string; year: number; type: MediaType }>>(deps.db, cacheKey);
+      if (!suggestions) {
+        try {
+          const entry = VIBES.find((v) => v.id === vibe)!;
+          const model = deps.modelFactory(`vibe-suggest:${vibe}`);
+          const generation = generateText({
+            model,
+            system: [
+              `Suggest 12 well-known films or series that strongly embody the vibe "${vibe}" (${entry.definition}).`,
+              'Diverse eras and countries. Reply with ONLY a JSON array: [{"title":"...","year":1999,"type":"movie"}].',
+              'Never include spoiler information.',
+            ].join('\n'),
+            prompt: `Vibe: ${vibe}. List 12 titles.`,
+            // Reasoning tokens count towards this limit; the JSON is validated below.
+            maxOutputTokens: 2000,
+            providerOptions: deps.providerOptions,
+          });
+          generation.catch(() => {});
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const timeout = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Vibe suggestions timed out')), timeoutMs);
+          });
+          let text: string;
+          try {
+            ({ text } = await Promise.race([generation, timeout]));
+          } finally {
+            if (timer) clearTimeout(timer);
+          }
+          const cleaned = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+          const parsed: unknown = JSON.parse(cleaned);
+          if (!Array.isArray(parsed)) return [];
+          suggestions = parsed
+            .filter((s): s is { title: string; year: number; type: MediaType } => {
+              if (!s || typeof s !== 'object') return false;
+              const o = s as Record<string, unknown>;
+              return (
+                typeof o.title === 'string' &&
+                o.title.trim().length > 0 &&
+                typeof o.year === 'number' &&
+                Number.isInteger(o.year) &&
+                o.year >= 1900 &&
+                o.year <= 2100 &&
+                (o.type === 'movie' || o.type === 'tv')
+              );
+            })
+            .slice(0, 14);
+          if (suggestions.length > 0) cacheSet(deps.db, cacheKey, suggestions, PERMANENT_TTL_MS);
+        } catch {
+          return [];
+        }
+      }
+      const verified: TitleCard[] = [];
+      const seenRefs = new Set<string>();
+      // Sequential verification (TMDB searches are cached upstream).
+      for (const s of suggestions) {
+        let card: TitleCard | null = null;
+        try {
+          card = await verify(s.title, s.year, s.type);
+        } catch {
+          card = null;
+        }
+        if (card && !seenRefs.has(`${card.type}:${card.id}`)) {
+          seenRefs.add(`${card.type}:${card.id}`);
+          verified.push(card);
+        }
+        if (signal?.aborted) break;
+      }
+      return verified;
+    })().finally(() => {
+      if (suggestionInFlight.get(vibe) === promise) suggestionInFlight.delete(vibe);
+    });
+    suggestionInFlight.set(vibe, promise);
+    return promise;
+  }
+
   return {
     getCached(type: MediaType, id: number) {
       const cached = getCachedVibes(deps.db, type, id);
@@ -582,6 +687,7 @@ export function createVibesService(deps: VibesServiceDeps) {
     },
     tagTitle,
     tagBatch,
+    suggestTitlesForVibe,
   };
 }
 

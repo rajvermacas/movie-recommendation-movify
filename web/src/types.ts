@@ -203,7 +203,13 @@ export type UIState = {
   activeMood?: string;
   selectedTitleType?: MediaType;
   selectedTitleId?: number;
+  selectedPersonId?: number;
+  selectedPersonName?: string;
   visibleTitleIds?: number[];
+};
+
+export type SuggestionsResponse = {
+  suggestions: string[];
 };
 
 export type HealthResponse = {

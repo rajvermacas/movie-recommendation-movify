@@ -95,14 +95,10 @@ function PortraitAvatar({
 }
 
 function GrowBar({ pct, ariaLabel }: { pct: number; ariaLabel: string }) {
-  const [grown, setGrown] = useState(false);
-  useEffect(() => {
-    const raf = requestAnimationFrame(() => setGrown(true));
-    return () => cancelAnimationFrame(raf);
-  }, []);
+  const clamped = Math.max(0, Math.min(100, pct));
   return (
     <div className="bar" role="img" aria-label={ariaLabel}>
-      <i style={{ width: grown ? `${pct}%` : '0%' }} />
+      <i style={{ width: `${clamped}%` }} />
     </div>
   );
 }

@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import type { ChatMessage, ShownTitle, TasteEntry } from '../types';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ChatMessage, ShownTitle, TasteEntry, UIState } from '../types';
 import { titleKey } from '../types';
 import { plainMemory, renderInlineMarkdown } from '../format';
+import { fetchSuggestions } from '../api';
+import { clearAbout, useAbout } from '../about';
 
 type Props = {
   open: boolean;
@@ -69,6 +71,48 @@ export function ChatPanel({
 }: Props) {
   const logRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const about = useAbout();
+  const aboutLabel = !about.cleared ? (about.title ?? about.personName) : null;
+  const hasUserMessage = useMemo(() => messages.some((m) => m.role === 'user'), [messages]);
+  const [openers, setOpeners] = useState<string[]>([]);
+  const [openersLoading, setOpenersLoading] = useState(false);
+  const openerCacheRef = useRef(new Map<string, string[]>());
+  const openerAbortRef = useRef<AbortController | null>(null);
+  const openerKey = useMemo(() => JSON.stringify({
+    cleared: about.cleared, t: about.titleType, id: about.titleId, person: about.personId ?? about.personName,
+    view: about.view, mood: about.activeMood, taste: about.tasteVersion,
+  }), [about.cleared, about.titleType, about.titleId, about.personId, about.personName, about.view, about.activeMood, about.tasteVersion]);
+
+  useEffect(() => {
+    if (!open || hasUserMessage) return;
+    const cached = openerCacheRef.current.get(openerKey);
+    if (cached) { setOpeners(cached); setOpenersLoading(false); return; }
+    setOpenersLoading(true);
+    const timer = window.setTimeout(() => {
+      openerAbortRef.current?.abort();
+      const ctrl = new AbortController();
+      openerAbortRef.current = ctrl;
+      const state: UIState = {
+        view: about.cleared ? (about.activeView === 'vault' ? 'vault' : 'stage') : about.title ? 'title' : about.inPerson ? 'person' : about.view,
+        activeMood: about.activeMood,
+        ...(!about.cleared && about.titleType && about.titleId ? { selectedTitleType: about.titleType, selectedTitleId: about.titleId } : {}),
+        ...(!about.cleared && about.personId ? { selectedPersonId: about.personId } : {}),
+        ...(!about.cleared && !about.personId && about.personName ? { selectedPersonName: about.personName } : {}),
+      };
+      fetchSuggestions(state, ctrl.signal)
+        .then((res) => {
+          if (ctrl.signal.aborted) return;
+          const list = (res.suggestions ?? []).slice(0, 3);
+          openerCacheRef.current.set(openerKey, list);
+          setOpeners(list);
+        })
+        .catch(() => { if (!ctrl.signal.aborted) setOpeners([]); })
+        .finally(() => { if (!ctrl.signal.aborted) setOpenersLoading(false); });
+    }, 700);
+    return () => { window.clearTimeout(timer); openerAbortRef.current?.abort(); };
+    // openerKey captures the context; about fields are read at fetch time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, hasUserMessage, openerKey]);
   const hoverTimerRef = useRef<number | null>(null);
   const startHoverPrefetch = (t: ShownTitle) => {
     if (!onPrefetchTitle) return;
@@ -132,23 +176,6 @@ export function ChatPanel({
         {messages.length === 0 ? (
           <div className="chat-empty">
             <p>Ask for a mood, a vibe, or something like a film you loved.</p>
-            <div className="chat-suggestions">
-              {[
-                'Something like Dark, but less confusing',
-                'Underrated Korean thrillers',
-                'Warm cozy film tonight',
-              ].map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  className="suggest-btn"
-                  disabled={busy}
-                  onClick={() => onSend(s)}
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
           </div>
         ) : (
           messages.map((msg) => (
@@ -267,6 +294,33 @@ export function ChatPanel({
         )}
       </div>
 
+      {!hasUserMessage && (openersLoading || openers.length > 0) && (
+        <div className="chat-suggestions chat-openers" aria-label="Suggested starters">
+          {openersLoading && openers.length === 0
+            ? [0, 1, 2].map((i) => (
+                <span key={i} className="suggest-btn suggest-skeleton" aria-hidden="true">
+                  &nbsp;
+                </span>
+              ))
+            : openers.map((s) => (
+                <button key={s} type="button" className="suggest-btn" disabled={busy} onClick={() => onSend(s)}>
+                  {s}
+                </button>
+              ))}
+        </div>
+      )}
+
+      {aboutLabel && (
+        <div className="about-chip-row">
+          <span className="about-chip">
+            About: {aboutLabel}
+            <button type="button" aria-label="Ask generally instead" title="Ask generally" onClick={clearAbout}>
+              ×
+            </button>
+          </span>
+        </div>
+      )}
+
       <form
         className="prompt-pill chat-dock-pill"
         autoComplete="off"
@@ -287,7 +341,7 @@ export function ChatPanel({
           type="text"
           value={draft}
           onChange={(e) => onDraftChange(e.target.value)}
-          placeholder="Ask a follow-up or new mood"
+          placeholder={aboutLabel ? `Ask about ${aboutLabel}` : 'Ask a follow-up or new mood'}
           maxLength={4000}
           spellCheck={false}
         />
