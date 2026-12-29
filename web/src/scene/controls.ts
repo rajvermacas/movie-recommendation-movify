@@ -426,8 +426,8 @@ export class GlobeControls {
     const dx = e.deltaX * mult;
     const dy = e.deltaY * mult;
     if (e.ctrlKey) {
-      const dDist = dy * 0.012 * (this.deps.getMetrics().baseDist / 19.5);
-      this.targetDist = this.clampDist(this.targetDist + dDist);
+      // Proportional, so a pinch feels the same near and far
+      this.targetDist = this.clampDist(this.targetDist * Math.exp(dy * 0.006));
       this.velDist = 0;
     } else {
       // Exact mockup sensitivity; no own inertia on wheel

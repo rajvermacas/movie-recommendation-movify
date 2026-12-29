@@ -13,8 +13,9 @@ export function computeLayoutMetrics(
   const spread = Math.min(1, Math.max(0.55, aspect * 1.18));
   const zoomRatio = prevTargetDist / Math.max(1, prevBaseDist);
   const baseDist = aspect >= 1.1 ? 25.0 : aspect >= 0.75 ? 30 : 36;
-  const distMin = baseDist * 0.78;
-  const distMax = baseDist * 1.38;
+  // Posters orbit at about 8.9, so 13 brings the front ones close without the camera entering the ring.
+  const distMin = mobile ? 16 : 13;
+  const distMax = baseDist * 1.7;
   const targetDist = Math.min(distMax, Math.max(distMin, baseDist * zoomRatio));
   const compY = mobile ? 1.2 : 1.35;
   const posterScaleBase = mobile ? 0.8 : 1.38;
