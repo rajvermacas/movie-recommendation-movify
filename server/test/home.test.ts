@@ -743,6 +743,55 @@ describe('loved titles feed home recommendations by real attributes', () => {
     assert.ok(oneLang.galaxy.every((t) => t.language === 'en'));
   });
 
+  it('spoken like/dislike/avoid/language entries shape both galaxy and vault', async () => {
+    const mk = (id: number, type: 'movie' | 'tv', lang: string, genreIds: number[], votes: number, year: string): TitleCard => ({
+      id,
+      type,
+      title: `Spoken Pool ${id}`,
+      year,
+      overview: '',
+      posterUrl: '/poster.jpg',
+      backdropUrl: null,
+      rating: 8.0,
+      votes,
+      language: lang,
+      genreIds,
+    });
+    const galaxyPool: TitleCard[] = [
+      mk(1, 'movie', 'ko', [53, 18], 5000, '2020'),
+      mk(2, 'movie', 'ja', [18], 5000, '2020'),
+      mk(3, 'movie', 'en', [27], 5000, '2020'),
+      mk(4, 'tv', 'en', [35], 5000, '2020'),
+      mk(5, 'tv', 'fr', [18], 5000, '2020'),
+    ];
+    const vaultPool: TitleCard[] = [
+      mk(101, 'movie', 'ko', [53, 18], 800, '2001'),
+      mk(102, 'movie', 'ja', [18], 800, '2001'),
+      mk(103, 'movie', 'en', [27], 800, '2001'),
+      mk(104, 'tv', 'en', [35], 800, '2001'),
+      mk(105, 'tv', 'fr', [18], 800, '2001'),
+    ];
+    const discover = async (params: { type: string; maxVotes?: number }) =>
+      (params.maxVotes !== undefined ? vaultPool : galaxyPool).filter((c) => c.type === params.type);
+    const feed = await buildHomeFeed({
+      discover,
+      entries: [
+        entry('Korean thrillers', 'like'),
+        entry('horror', 'dislike'),
+        entry('comedy movies', 'avoid'),
+        entry('Japanese', 'language'),
+      ],
+      excludedRefs: new Set(),
+      excludedNames: new Set(),
+    });
+    const all = [...feed.galaxy, ...feed.vault];
+    assert.ok(all.every((t) => !t.genreIds.includes(27)), 'disliked horror excluded everywhere');
+    assert.ok(all.every((t) => !t.genreIds.includes(35)), 'avoided comedy excluded everywhere');
+    assert.ok(all.some((t) => t.language === 'ko'), 'spoken like brings Korean in');
+    assert.ok(all.some((t) => t.language === 'ja'), 'spoken language brings Japanese in');
+    assert.equal(feed.personalised, true);
+  });
+
   it('a new reaction is reflected at once while discover results stay cached', async () => {
     const db = openDatabase(':memory:');
     try {

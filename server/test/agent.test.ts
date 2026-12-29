@@ -622,6 +622,8 @@ describe('agent', () => {
       assert.match(seenPrompt, /assume the user has seen nothing/);
       assert.match(seenPrompt, /politely decline and offer a spoiler-free angle/);
       assert.match(seenPrompt, /TMDB overviews/);
+      assert.match(seenPrompt, /also means the user has watched it/);
+      assert.match(seenPrompt, /Treat loved\/not_for_me titles as already watched/);
     } finally {
       db.close();
     }
@@ -779,6 +781,7 @@ describe('agent', () => {
       assert.match(seenPrompt, /saved_taste_data/);
       assert.match(seenPrompt, /genres.*Thriller.*Drama/);
       assert.match(seenPrompt, /language.*ko/);
+      assert.match(seenPrompt, /watched.*true/, 'loved title is watched in taste data');
     } finally {
       db.close();
     }

@@ -10,7 +10,7 @@ import { createModel, getReasoningProviderOptions } from './ai.ts';
 import type { ModelFactory } from './ai.ts';
 import { openDatabase } from './db.ts';
 import type { DatabaseSync } from 'node:sqlite';
-import { createMemory } from './memory.ts';
+import { canonicalTitleRef, createMemory } from './memory.ts';
 import { createTmdbClient } from './tools/tmdb.ts';
 import { createRatingsClient } from './tools/ratings.ts';
 import { createWebClient } from './tools/web.ts';
@@ -35,6 +35,13 @@ const reactionBodySchema = z.object({
   id: z.number().int().positive(),
   title: z.string().trim().min(1).max(160),
   reaction: z.enum(['loved', 'like', 'not_for_me', 'seen']),
+});
+
+const deleteReactionBodySchema = z.object({
+  type: z.enum(['movie', 'tv']),
+  id: z.number().int().positive(),
+  // Optional: without it, every reaction for the title is cleared.
+  reaction: z.enum(['loved', 'like', 'not_for_me', 'notForMe', 'seen', 'watched']).optional(),
 });
 
 function isAllowedHostHeader(hostHeader: string | undefined): boolean {
@@ -199,7 +206,186 @@ export function createApp(deps: AppDeps): Hono {
       source: 'reaction',
       quote: `Reacted ${parsed.data.reaction} to ${card.title}`,
     });
-    return c.json(change, 201);
+    return c.json(
+      { ...change, ...memory.getTitleReactionState(`${card.type}:${card.id}`) },
+      201,
+    );
+  });
+
+  // Clear one reaction, or — with no "reaction" — every reaction (loved,
+  // not_for_me and seen) for the title in one transaction. Loved/Not for me
+  // exclude each other via remember(); watched is derived from either.
+  app.delete('/api/reactions', async (c) => {
+    const rawText = await c.req.text();
+    if (Buffer.byteLength(rawText, 'utf8') > MAX_BODY_BYTES) {
+      return c.json({ error: 'Request body too large.' }, 413);
+    }
+    let json: unknown;
+    try {
+      json = JSON.parse(rawText);
+    } catch {
+      return c.json({ error: 'Invalid JSON.' }, 400);
+    }
+    const parsed = deleteReactionBodySchema.safeParse(json);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid reaction payload.' }, 400);
+    }
+    const { type, id, reaction } = parsed.data;
+    const kinds =
+      reaction === undefined
+        ? (['loved', 'like', 'not_for_me', 'seen'] as const)
+        : reaction === 'loved' || reaction === 'like'
+          ? (['loved', 'like'] as const)
+          : reaction === 'not_for_me' || reaction === 'notForMe'
+            ? (['not_for_me'] as const)
+            : (['seen'] as const);
+    const ref = `${type}:${id}`;
+    memory.deleteTitleReaction(ref, kinds);
+    return c.json(memory.getTitleReactionState(ref));
+  });
+
+  app.get('/api/search', async (c) => {
+    const q = (c.req.query('q') ?? '').trim().slice(0, 100);
+    if (q.length < 2) return c.json({ results: [] });
+    try {
+      const found = await tmdb.searchTitles(q, {
+        type: 'multi',
+        limit: 20,
+        signal: c.req.raw.signal,
+        ttlMs: 5 * 60 * 1000,
+      });
+      const fold = (s: string) =>
+        s
+          .trim()
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/\s+/g, ' ');
+      // Sensible order: exact-name matches first, then most votes, then rating.
+      const sorted = [...found].sort((a, b) => {
+        const ea = fold(a.title) === fold(q) ? 0 : 1;
+        const eb = fold(b.title) === fold(q) ? 0 : 1;
+        if (ea !== eb) return ea - eb;
+        if (b.votes !== a.votes) return b.votes - a.votes;
+        return (b.rating ?? -1) - (a.rating ?? -1);
+      });
+      const stateByRef = new Map<string, { loved: boolean; notForMe: boolean; watched: boolean }>();
+      for (const entry of memory.list()) {
+        const ref = canonicalTitleRef(entry.titleRef);
+        if (!ref) continue;
+        const state = stateByRef.get(ref) ?? { loved: false, notForMe: false, watched: false };
+        if (entry.kind === 'loved' || entry.kind === 'like') state.loved = true;
+        else if (entry.kind === 'not_for_me') state.notForMe = true;
+        else if (entry.kind === 'seen') state.watched = true;
+        state.watched = state.watched || state.loved || state.notForMe;
+        stateByRef.set(ref, state);
+      }
+      const results = sorted.slice(0, 20).map((t) => {
+        const state = stateByRef.get(`${t.type}:${t.id}`) ?? { loved: false, notForMe: false, watched: false };
+        return {
+          type: t.type,
+          id: t.id,
+          title: t.title,
+          year: t.year,
+          posterUrl: t.posterUrl,
+          rating: t.rating,
+          loved: state.loved,
+          notForMe: state.notForMe,
+          watched: state.watched,
+        };
+      });
+      return c.json({ results });
+    } catch (err) {
+      const pub = toPublicError(err);
+      return c.json({ error: pub.message }, pub.status as 503);
+    }
+  });
+
+  app.get('/api/library', async (c) => {
+    type LibraryGroup = {
+      ref: string | null;
+      fallbackTitle: string;
+      entryIds: string[];
+      loved: boolean;
+      notForMe: boolean;
+      watched: boolean;
+      updatedAt: number;
+    };
+    const groups = new Map<string, LibraryGroup>();
+    for (const entry of memory.list()) {
+      const ref = canonicalTitleRef(entry.titleRef) ?? null;
+      // A bare "like" is a taste note, not a library title; with a ref it is a
+      // loved-title reaction. loved/not_for_me/seen always count as titles.
+      const isLoved = entry.kind === 'loved' || (entry.kind === 'like' && ref !== null);
+      const isNotForMe = entry.kind === 'not_for_me';
+      const isWatched = entry.kind === 'seen';
+      if (!isLoved && !isNotForMe && !isWatched) continue;
+      const key = ref
+        ? `ref:${ref}`
+        : `name:${entry.value.trim().toLowerCase().replace(/\s+/g, ' ')}`;
+      let group = groups.get(key);
+      if (!group) {
+        group = {
+          ref,
+          fallbackTitle: entry.value,
+          entryIds: [],
+          loved: false,
+          notForMe: false,
+          watched: false,
+          updatedAt: entry.createdAt,
+        };
+        groups.set(key, group);
+      }
+      group.entryIds.push(entry.id);
+      if (isLoved) group.loved = true;
+      if (isNotForMe) group.notForMe = true;
+      if (isWatched) group.watched = true;
+      group.updatedAt = Math.max(group.updatedAt, entry.createdAt);
+    }
+
+    const groupList = [...groups.values()];
+    const resolved = new Map<LibraryGroup, { title: string; year: string | null; posterUrl: string | null }>();
+    const withRefs = groupList.filter((g) => g.ref !== null);
+    for (let i = 0; i < withRefs.length; i += 3) {
+      await Promise.all(
+        withRefs.slice(i, i + 3).map(async (group) => {
+          const [type, idText] = group.ref!.split(':');
+          try {
+            const details = await tmdb.getTitleDetails(
+              type as 'movie' | 'tv',
+              Number(idText),
+              c.req.raw.signal,
+            );
+            resolved.set(group, { title: details.title, year: details.year, posterUrl: details.posterUrl });
+          } catch {
+            // One failing title still returns, under its saved name.
+            resolved.set(group, { title: group.fallbackTitle, year: null, posterUrl: null });
+          }
+        }),
+      );
+    }
+
+    const items = groupList
+      .map((group) => {
+        const info = group.ref
+          ? (resolved.get(group) ?? { title: group.fallbackTitle, year: null, posterUrl: null })
+          : { title: group.fallbackTitle, year: null, posterUrl: null };
+        const [type, idText] = group.ref ? group.ref.split(':') : [null, null];
+        return {
+          type: type as 'movie' | 'tv' | null,
+          id: idText === null ? null : Number(idText),
+          title: info.title,
+          year: info.year,
+          posterUrl: info.posterUrl,
+          loved: group.loved,
+          notForMe: group.notForMe,
+          watched: group.watched || group.loved || group.notForMe,
+          updatedAt: group.updatedAt,
+          entryIds: group.entryIds,
+        };
+      })
+      .sort((a, b) => b.updatedAt - a.updatedAt || a.title.localeCompare(b.title));
+    return c.json({ items });
   });
 
   app.get('/api/home', async (c) => {

@@ -218,6 +218,78 @@ function tmdbFetch(): typeof fetch {
   };
 }
 
+describe('synopsis retry and shared in-flight behaviour', () => {
+  function sequenceModel(texts: string[], opts?: { delayMs?: number }) {
+    let calls = 0;
+    const prompts: string[] = [];
+    const model = new MockLanguageModelV4({
+      doGenerate: async (options) => {
+        const text = texts[Math.min(calls, texts.length - 1)]!;
+        calls += 1;
+        prompts.push(JSON.stringify(options));
+        if (opts?.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
+        return {
+          content: [{ type: 'text', text }],
+          finishReason: { unified: 'stop', raw: 'stop' },
+          usage: EMPTY_USAGE,
+          warnings: [],
+        };
+      },
+    });
+    return { model, calls: () => calls, prompts };
+  }
+
+  it('retries once at 35 words when the first output is invalid', async () => {
+    const db = openDatabase(':memory:');
+    try {
+      const longText = Array(60).fill('word').join(' ') + '.';
+      const { model, calls, prompts } = sequenceModel([longText, 'A poor family enters a rich home.']);
+      const service = createSynopsisService({ db, modelFactory: () => model });
+      const result = await service.getSynopsis(DETAILS_INPUT);
+      assert.deepEqual(result, { synopsis: 'A poor family enters a rich home.', source: 'ai' });
+      assert.equal(calls(), 2);
+      assert.match(prompts[1]!, /at most 35 words/);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('uses the fallback when the retry is also invalid, without caching', async () => {
+    const db = openDatabase(':memory:');
+    try {
+      const longText = Array(60).fill('word').join(' ') + '.';
+      const mediumText = Array(40).fill('word').join(' ') + '.';
+      const { model, calls } = sequenceModel([longText, mediumText]);
+      const service = createSynopsisService({ db, modelFactory: () => model });
+      const result = await service.getSynopsis(DETAILS_INPUT);
+      assert.equal(result.source, 'fallback');
+      assert.equal(calls(), 2);
+      assert.equal(getCachedSynopsis(db, 'movie', 496243), null);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('one caller aborting does not cancel the shared in-flight request', async () => {
+    const db = openDatabase(':memory:');
+    try {
+      const { model, calls } = sequenceModel(['A poor family enters a rich home.'], { delayMs: 40 });
+      const service = createSynopsisService({ db, modelFactory: () => model });
+      const controller = new AbortController();
+      const first = service.getSynopsis(DETAILS_INPUT, controller.signal);
+      const second = service.getSynopsis(DETAILS_INPUT);
+      setTimeout(() => controller.abort(), 10);
+      const [a, b] = await Promise.all([first, second]);
+      assert.equal(a.source, 'ai');
+      assert.deepEqual(b, a);
+      assert.equal(calls(), 1);
+      assert.equal(getCachedSynopsis(db, 'movie', 496243), 'A poor family enters a rich home.');
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe('synopsis HTTP endpoints and overview hygiene', () => {
   it('title caches synopsis; raw overview never reaches the browser (title, home, person)', async () => {
     const db = openDatabase(':memory:');

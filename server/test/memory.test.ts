@@ -224,6 +224,39 @@ describe('memory store', () => {
     }
   });
 
+  it('reaction state: watched is derived; loved/not_for_me exclude each other and drop older seen', () => {
+    const db = openDatabase(':memory:');
+    try {
+      const memory = createMemory(db);
+      const ref = 'movie:496243';
+
+      // Seen-only (e.g. recorded in chat with no opinion) is watched.
+      memory.remember({ kind: 'seen', value: 'Parasite', titleRef: ref });
+      assert.deepEqual(memory.getTitleReactionState(ref), { loved: false, notForMe: false, watched: true });
+
+      // Setting loved drops the older bare seen row; watched stays true (derived).
+      memory.remember({ kind: 'loved', value: 'Parasite', titleRef: ref });
+      assert.deepEqual(memory.getTitleReactionState(ref), { loved: true, notForMe: false, watched: true });
+      assert.ok(memory.list().every((e) => e.kind !== 'seen'), 'older seen row dropped by loved');
+
+      // Loved -> Not for me flips loved off; watched remains derived-true.
+      memory.remember({ kind: 'not_for_me', value: 'Parasite', titleRef: ref });
+      assert.deepEqual(memory.getTitleReactionState(ref), { loved: false, notForMe: true, watched: true });
+
+      // A seen row recorded after an opinion is kept, but deleting it alone
+      // does not un-watch the title while not_for_me remains.
+      memory.remember({ kind: 'seen', value: 'Parasite', titleRef: ref });
+      assert.equal(memory.deleteTitleReaction(ref, ['seen']), 1);
+      assert.deepEqual(memory.getTitleReactionState(ref), { loved: false, notForMe: true, watched: true });
+
+      // Clearing every kind in one call resets all three flags.
+      assert.equal(memory.deleteTitleReaction(ref, ['loved', 'like', 'not_for_me', 'seen']), 1);
+      assert.deepEqual(memory.getTitleReactionState(ref), { loved: false, notForMe: false, watched: false });
+    } finally {
+      db.close();
+    }
+  });
+
   it('formatForPrompt includes compact loved-title attributes inside the delimited block', () => {
     const db = openDatabase(':memory:');
     try {
@@ -235,10 +268,16 @@ describe('memory store', () => {
       assert.match(block, /^<saved_taste_data note=/);
       assert.match(block, /<\/saved_taste_data>$/);
       const inner = block.split('\n').slice(1, -1).join('\n');
-      const parsed = JSON.parse(inner) as Array<{ titleRef?: string; genres?: string[]; language?: string }>;
+      const parsed = JSON.parse(inner) as Array<{
+        titleRef?: string;
+        genres?: string[];
+        language?: string;
+        watched?: boolean;
+      }>;
       assert.equal(parsed[0]?.titleRef, 'movie:496243');
       assert.deepEqual(parsed[0]?.genres, ['Thriller', 'Drama']);
       assert.equal(parsed[0]?.language, 'ko');
+      assert.equal(parsed[0]?.watched, true, 'loved titles are watched in taste data');
     } finally {
       db.close();
     }

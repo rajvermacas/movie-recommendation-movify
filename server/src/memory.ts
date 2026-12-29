@@ -47,6 +47,12 @@ export type RememberInput = {
   quote?: string;
 };
 
+export type TitleReactionState = {
+  loved: boolean;
+  notForMe: boolean;
+  watched: boolean;
+};
+
 export type MemoryChange = {
   action: 'added' | 'replaced' | 'forgot' | 'cleared';
   entry?: TasteEntry;
@@ -174,6 +180,18 @@ export function createMemory(db: DatabaseSync) {
         replacedIds.push(row.id);
       }
     }
+    // Watched is derived (loved/not_for_me already mean watched), so setting
+    // loved/not_for_me drops an older bare "seen" row for the same title.
+    if (titleRef && (input.kind === 'loved' || input.kind === 'like' || input.kind === 'not_for_me')) {
+      const seenRows = db
+        .prepare("SELECT id, kind, title_ref FROM taste WHERE kind = 'seen' AND title_ref IS NOT NULL")
+        .all() as TasteRow[];
+      for (const row of seenRows) {
+        if (canonicalTitleRef(row.title_ref) === titleRef && !replacedIds.includes(row.id)) {
+          replacedIds.push(row.id);
+        }
+      }
+    }
 
     const entry: TasteEntry = {
       id: randomUUID(),
@@ -229,6 +247,53 @@ export function createMemory(db: DatabaseSync) {
     return { action: 'cleared', removedCount: Number(result.changes) };
   }
 
+  /**
+   * Reaction state for one title ref. There are only two opinions — Loved and
+   * Not for me (mutually exclusive, enforced by remember's contradiction
+   * rules). Watched is DERIVED: true when loved, notForMe, or a bare "seen"
+   * entry (e.g. recorded in chat with no opinion) exists.
+   */
+  function getTitleReactionState(refInput: string): TitleReactionState {
+    const state: TitleReactionState = { loved: false, notForMe: false, watched: false };
+    const ref = canonicalTitleRef(refInput);
+    if (!ref) return state;
+    const rows = db
+      .prepare('SELECT kind, title_ref FROM taste WHERE title_ref IS NOT NULL')
+      .all() as Array<{ kind: string; title_ref: string | null }>;
+    for (const row of rows) {
+      if (canonicalTitleRef(row.title_ref) !== ref) continue;
+      if (row.kind === 'loved' || row.kind === 'like') state.loved = true;
+      else if (row.kind === 'not_for_me') state.notForMe = true;
+      else if (row.kind === 'seen') state.watched = true;
+    }
+    state.watched = state.watched || state.loved || state.notForMe;
+    return state;
+  }
+
+  /** Delete only the given kinds for one title ref, in one transaction. */
+  function deleteTitleReaction(refInput: string, kinds: readonly TasteKind[]): number {
+    const ref = canonicalTitleRef(refInput);
+    if (!ref || kinds.length === 0) return 0;
+    const rows = db
+      .prepare('SELECT id, kind, title_ref FROM taste WHERE title_ref IS NOT NULL')
+      .all() as TasteRow[];
+    const wanted = new Set(kinds);
+    const ids = rows
+      .filter((row) => canonicalTitleRef(row.title_ref) === ref && wanted.has(row.kind as TasteKind))
+      .map((row) => row.id);
+    if (ids.length === 0) return 0;
+    const del = db.prepare('DELETE FROM taste WHERE id = ?');
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      for (const id of ids) del.run(id);
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      throw err;
+    }
+    return ids.length;
+  }
+
   function getExcludedSets(): {
     seenRefs: Set<string>;
     seenNames: Set<string>;
@@ -281,6 +346,13 @@ export function createMemory(db: DatabaseSync) {
           ? { genres: attrs.genres.slice(0, 6).map((g) => sanitizeControlChars(g, 40)) }
           : {}),
         ...(attrs?.language ? { language: sanitizeControlChars(attrs.language, 8) } : {}),
+        // Loved/not_for_me already mean watched; seen alone is watched too.
+        ...(entry.kind === 'loved' ||
+        entry.kind === 'not_for_me' ||
+        entry.kind === 'seen' ||
+        (entry.kind === 'like' && ref)
+          ? { watched: true }
+          : {}),
         strength: entry.strength,
         source: entry.source,
       };
@@ -375,6 +447,8 @@ export function createMemory(db: DatabaseSync) {
     remember,
     forget,
     forgetAll,
+    getTitleReactionState,
+    deleteTitleReaction,
     getExcludedSets,
     formatForPrompt,
     ensureConversation,

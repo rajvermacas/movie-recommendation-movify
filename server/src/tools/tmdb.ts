@@ -708,17 +708,20 @@ export function createTmdbClient(options: TmdbClientOptions) {
 
   async function searchTitles(
     query: string,
-    opts?: { type?: MediaType | 'multi'; limit?: number; signal?: AbortSignal },
+    opts?: { type?: MediaType | 'multi'; limit?: number; signal?: AbortSignal; ttlMs?: number },
   ): Promise<TitleCard[]> {
     const clean = String(query ?? '').trim().slice(0, 120);
     if (!clean) return [];
     const kind = opts?.type ?? 'multi';
     const path = kind === 'movie' ? '/search/movie' : kind === 'tv' ? '/search/tv' : '/search/multi';
+    // `query` is set via URLSearchParams, so &, #, etc. in user input stay a
+    // single encoded parameter and can never inject extra TMDB params.
     const data = await request(
       path,
       { query: clean, include_adult: 'false', language: 'en-US', page: 1 },
       searchResponseSchema,
       opts?.signal,
+      opts?.ttlMs,
     );
     const forced = kind === 'multi' ? undefined : kind;
     return data.results
