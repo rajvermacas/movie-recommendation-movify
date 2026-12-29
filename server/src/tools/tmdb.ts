@@ -9,6 +9,7 @@ const IMAGE_POSTER_BASE = 'https://image.tmdb.org/t/p/w500';
 const IMAGE_BACKDROP_BASE = 'https://image.tmdb.org/t/p/w1280';
 const IMAGE_PROFILE_BASE = 'https://image.tmdb.org/t/p/w185';
 const TTL_MS = 6 * 60 * 60 * 1000;
+const REC_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type MediaType = 'movie' | 'tv';
 
@@ -208,6 +209,10 @@ const rawPersonSchema = z.object({
             release_date: z.string().nullable().optional(),
             first_air_date: z.string().nullable().optional(),
             poster_path: z.string().nullable().optional(),
+            backdrop_path: z.string().nullable().optional(),
+            overview: z.string().nullable().optional(),
+            original_language: z.string().nullable().optional(),
+            genre_ids: z.array(z.number().int()).optional(),
             vote_average: z.number().nullable().optional(),
             vote_count: z.number().nullable().optional(),
           }),
@@ -224,6 +229,10 @@ const rawPersonSchema = z.object({
             release_date: z.string().nullable().optional(),
             first_air_date: z.string().nullable().optional(),
             poster_path: z.string().nullable().optional(),
+            backdrop_path: z.string().nullable().optional(),
+            overview: z.string().nullable().optional(),
+            original_language: z.string().nullable().optional(),
+            genre_ids: z.array(z.number().int()).optional(),
             vote_average: z.number().nullable().optional(),
             vote_count: z.number().nullable().optional(),
           }),
@@ -795,6 +804,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
     type: MediaType,
     id: number,
     signal?: AbortSignal,
+    ttlMs: number = TTL_MS,
   ): Promise<TitleDetails> {
     if (!Number.isInteger(id) || id <= 0) {
       throw new UpstreamError('Invalid TMDB title id.', 'invalid_response', 400);
@@ -804,6 +814,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
       { append_to_response: 'credits,watch/providers,external_ids,keywords', language: 'en-US' },
       rawDetailsSchema,
       signal,
+      ttlMs,
     );
 
     const title = (type === 'movie' ? raw.title : raw.name) ?? raw.title ?? raw.name ?? 'Untitled';
@@ -904,6 +915,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
   async function getPersonFilmography(
     personId: number,
     signal?: AbortSignal,
+    ttlMs: number = TTL_MS,
   ): Promise<PersonDetails> {
     if (!Number.isInteger(personId) || personId <= 0) {
       throw new UpstreamError('Invalid TMDB person id.', 'invalid_response', 400);
@@ -913,6 +925,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
       { append_to_response: 'combined_credits', language: 'en-US' },
       rawPersonSchema,
       signal,
+      ttlMs,
     );
 
     const seen = new Set<string>();
@@ -1003,11 +1016,87 @@ export function createTmdbClient(options: TmdbClientOptions) {
       .slice(0, normalized.limit ?? 12);
   }
 
+  async function getTitleRecommendations(
+    type: MediaType,
+    id: number,
+    page = 1,
+    signal?: AbortSignal,
+    ttlMs: number = REC_TTL_MS,
+  ): Promise<TitleCard[]> {
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new UpstreamError('Invalid TMDB title id.', 'invalid_response', 400);
+    }
+    const safePage = Math.min(5, Math.max(1, Math.trunc(page)));
+    const data = await request(
+      `/${type}/${id}/recommendations`,
+      { language: 'en-US', page: safePage },
+      searchResponseSchema,
+      signal,
+      ttlMs,
+    );
+    return data.results
+      .map((item) => toCard(item, type))
+      .filter((item): item is TitleCard => item !== null);
+  }
+
+  async function getTitleSimilar(
+    type: MediaType,
+    id: number,
+    signal?: AbortSignal,
+    ttlMs: number = REC_TTL_MS,
+  ): Promise<TitleCard[]> {
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new UpstreamError('Invalid TMDB title id.', 'invalid_response', 400);
+    }
+    const data = await request(
+      `/${type}/${id}/similar`,
+      { language: 'en-US', page: 1 },
+      searchResponseSchema,
+      signal,
+      ttlMs,
+    );
+    return data.results
+      .map((item) => toCard(item, type))
+      .filter((item): item is TitleCard => item !== null);
+  }
+
+  async function getPersonCreditCards(
+    personId: number,
+    signal?: AbortSignal,
+    ttlMs: number = REC_TTL_MS,
+  ): Promise<{ id: number; name: string; directingCredits: TitleCard[] }> {
+    if (!Number.isInteger(personId) || personId <= 0) {
+      throw new UpstreamError('Invalid TMDB person id.', 'invalid_response', 400);
+    }
+    const raw = await request(
+      `/person/${personId}`,
+      { append_to_response: 'combined_credits', language: 'en-US' },
+      rawPersonSchema,
+      signal,
+      ttlMs,
+    );
+    const seen = new Set<string>();
+    const directingCredits: TitleCard[] = [];
+    const allowedJobs = new Set(['Director', 'Creator', 'Series Director', 'Showrunner', 'Writer', 'Screenplay', 'Executive Producer']);
+    for (const c of raw.combined_credits?.crew ?? []) {
+      if (!c.job || !allowedJobs.has(c.job)) continue;
+      const key = `${c.media_type}:${c.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const card = toCard(c, c.media_type);
+      if (card) directingCredits.push(card);
+    }
+    return { id: raw.id, name: raw.name, directingCredits };
+  }
+
   return {
     isConfigured: () => Boolean(options.apiToken),
     searchTitles,
     searchKeywords,
     getTitleDetails,
+    getTitleRecommendations,
+    getTitleSimilar,
+    getPersonCreditCards,
     verifyTitleById,
     getPersonFilmography,
     discoverTitles,

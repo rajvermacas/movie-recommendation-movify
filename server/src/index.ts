@@ -23,6 +23,9 @@ import { createSynopsisService } from './synopsis.ts';
 import { VIBES, createVibesService, isVibeId, vibeLabel, vibeRefKey } from './vibes.ts';
 import type { TitleCard } from './tools/tmdb.ts';
 import type { VibeTagInput } from './vibes.ts';
+import { createAiTastePlanService } from './recommend-ai.ts';
+import { computeRecommendations, createRecommendCache, formatForYouPicks, selectForView } from './recommend.ts';
+import type { ForYouQuery, ForYouResult } from './agent.ts';
 
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_MESSAGE_LENGTH = 4000;
@@ -117,6 +120,13 @@ export function createApp(deps: AppDeps): Hono {
     modelFactory,
     providerOptions: lowReasoningProviderOptions,
   });
+  const recommendCache = createRecommendCache(deps.db);
+  const aiPlanService = createAiTastePlanService({
+    db: deps.db,
+    modelFactory: deps.config.openCodeApiKey || deps.modelFactory ? modelFactory : undefined,
+    providerOptions: lowReasoningProviderOptions,
+    searchTitles: (query, opts) => tmdb.searchTitles(query, opts),
+  });
 
   async function detailsToVibeInput(card: TitleCard, signal?: AbortSignal): Promise<VibeTagInput | null> {
     try {
@@ -152,17 +162,64 @@ export function createApp(deps: AppDeps): Hono {
     return {
       discover: (params: Parameters<typeof tmdb.discoverTitles>[0], s?: AbortSignal) =>
         tmdb.discoverTitles(params, s),
-      // Cached TMDB details (the discover results are likewise cached);
-      // the personalised list itself is never cached, so a new reaction
-      // is reflected in the next feed at once.
-      getTitleDetails: (type: 'movie' | 'tv', id: number, s?: AbortSignal) =>
-        tmdb.getTitleDetails(type, id, s),
+      getTitleDetails: (type: 'movie' | 'tv', id: number, s?: AbortSignal, ttlMs?: number) =>
+        tmdb.getTitleDetails(type, id, s, ttlMs),
+      getTitleRecommendations: (type: 'movie' | 'tv', id: number, page?: number, s?: AbortSignal, ttlMs?: number) =>
+        tmdb.getTitleRecommendations(type, id, page, s, ttlMs),
+      getTitleSimilar: (type: 'movie' | 'tv', id: number, s?: AbortSignal, ttlMs?: number) =>
+        tmdb.getTitleSimilar(type, id, s, ttlMs),
+      getPersonCreditCards: (personId: number, s?: AbortSignal, ttlMs?: number) =>
+        tmdb.getPersonCreditCards(personId, s, ttlMs),
+      recommendCache,
+      getCachedVibes: (type: 'movie' | 'tv', id: number) => vibesService.getCached(type, id),
+      aiPlanService,
+      triggerAiRefresh: true,
       searchKeywords: (query: string, s?: AbortSignal) => tmdb.searchKeywords(query, s),
       tagVibes: tagVibesForCards,
       entries: memory.list(),
       excludedRefs: new Set([...excluded.seenRefs, ...excluded.notForMeRefs, ...excluded.lovedRefs]),
       excludedNames: new Set([...excluded.seenNames, ...excluded.notForMeNames, ...excluded.lovedNames]),
       signal,
+    };
+  };
+
+  const runForYou = async (query: ForYouQuery, signal?: AbortSignal): Promise<ForYouResult> => {
+    const excluded = memory.getExcludedSets();
+    const excludedRefs = new Set([...excluded.seenRefs, ...excluded.notForMeRefs, ...excluded.lovedRefs]);
+    const excludedNames = new Set([...excluded.seenNames, ...excluded.notForMeNames, ...excluded.lovedNames]);
+    const recResult = await computeRecommendations({
+      entries: memory.list(),
+      excludedRefs,
+      excludedNames,
+      tmdb: {
+        getTitleDetails: (type, id, s, ttlMs) => tmdb.getTitleDetails(type, id, s, ttlMs),
+        getTitleRecommendations: (type, id, page, s, ttlMs) => tmdb.getTitleRecommendations(type, id, page, s, ttlMs),
+        getTitleSimilar: (type, id, s, ttlMs) => tmdb.getTitleSimilar(type, id, s, ttlMs),
+        getPersonCreditCards: (personId, s, ttlMs) => tmdb.getPersonCreditCards(personId, s, ttlMs),
+      },
+      cache: recommendCache,
+      getCachedVibes: (type, id) => vibesService.getCached(type, id),
+      aiPlanService,
+      triggerAiRefresh: false,
+      signal,
+    });
+    const view = query.view ?? 'galaxy';
+    const limit = Math.min(20, Math.max(1, query.limit ?? 8));
+    const sel = selectForView(recResult, {
+      view,
+      limit,
+      category: {
+        genreId: query.genreId ?? null,
+        mood: query.mood ?? null,
+        vibe: query.vibe ?? null,
+      },
+      getCachedVibes: (type, id) => vibesService.getCached(type, id),
+    });
+    return {
+      picks: formatForYouPicks(sel.picked, recResult.groups, view, sel.titles),
+      tasteGroups: recResult.groups.map((g) => ({ name: g.name, seedCount: g.seedRefs.length })),
+      lovedCount: recResult.lovedCount,
+      aiPlanUsed: recResult.aiPlanUsed,
     };
   };
 
@@ -724,6 +781,7 @@ export function createApp(deps: AppDeps): Hono {
             tmdb,
             ratings,
             web,
+            forYou: runForYou,
             providerOptions: getReasoningProviderOptions(deps.config),
             secrets,
             maxSteps: deps.maxAgentSteps,
