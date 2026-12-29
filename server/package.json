@@ -1,0 +1,28 @@
+{
+  "name": "movify-server",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node --env-file-if-exists=../.env --watch src/index.ts",
+    "start": "node --env-file-if-exists=../.env src/index.ts",
+    "check:ai": "node --env-file-if-exists=../.env scripts/check-ai.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test 'test/**/*.test.ts'"
+  },
+  "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.129",
+    "@ai-sdk/openai": "^4.0.145",
+    "@ai-sdk/openai-compatible": "^3.0.112",
+    "@hono/node-server": "^2.2.0",
+    "ai": "^7.1.22",
+    "hono": "^5.0.6",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}

@@ -38,7 +38,7 @@ For Gemini Helium, use the Antigravity CLI:
 agy --model gemini-helium-high --mode accept-edits --print-timeout 15m -p "<task>"
 ```
 
-Leave out `--mode accept-edits` for reviews and live tests. Never use `--dangerously-skip-permissions`.
+The user approved full access for Helium on 29 December 2026: for coding and live tests, use `--dangerously-skip-permissions` in place of `--mode accept-edits`, because headless runs otherwise fail on the first shell command. Leave both out for reviews. Every full-access task must say: work only inside this project, never read or print `.env`, never commit or push, and delete nothing you did not create.
 
 Workers start with no knowledge of your conversation. Every task must state the goal, the relevant files, constraints, what "done" means, and what to report back. To follow up with the same worker, add `--session <id>` (`--conversation <id>` for `agy`) rather than explaining everything again.
 

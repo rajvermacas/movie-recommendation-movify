@@ -190,7 +190,13 @@
   .cast-person {
     flex: 0 0 72px; width: 72px; min-width: 0;
     display: flex; flex-direction: column; align-items: center; text-align: center;
+    appearance: none; border: 0; background: none; font: inherit; color: inherit; padding: 0; cursor: pointer;
   }
+  .cast-person:hover .portrait { filter: brightness(1.06); }
+  .extra-note { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink-muted); }
+  #personBackBtn { display: none; }
+  .status.person-view #resetBtn { display: none; }
+  .status.person-view #personBackBtn { display: inline-block; }
   .portrait {
     position: relative; width: 52px; height: 52px; flex: none; border-radius: 50%;
     display: grid; place-items: center; overflow: hidden;
@@ -237,6 +243,71 @@
   .action-btn[data-kind="love"] { background: rgba(255,134,184,.22); border-color: var(--pink); }
   .action-btn[aria-pressed="true"] { background: rgba(91,140,255,.26); border-color: var(--blue); }
 
+  .chat-panel {
+    display: none; pointer-events: auto; width: 100%; max-height: 38vh;
+    flex-direction: column; gap: 8px; padding: 12px 14px 10px; border-radius: 20px;
+    background: var(--glass-strong); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+    border: 1px solid var(--line); box-shadow: var(--shadow); text-align: left;
+  }
+  .chat-panel.open { display: flex; }
+  .chat-head { display: flex; align-items: center; gap: 8px; flex: none; }
+  .chat-title { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink); margin-right: auto; white-space: nowrap; }
+  .chat-head button, .chat-stop, .steps-toggle {
+    appearance: none; border: 1px solid rgba(91,140,255,.35); background: var(--glass-strong); color: var(--ink);
+    font: inherit; font-size: 11.5px; font-weight: 600; padding: 5px 11px; border-radius: 999px; cursor: pointer; flex: none;
+  }
+  .chat-head button:hover, .chat-stop:hover { border-color: var(--blue); }
+  .chat-log {
+    flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+    display: flex; flex-direction: column; gap: 8px; padding: 2px 2px 4px; scrollbar-width: thin;
+  }
+  .bubble { max-width: 88%; border-radius: 16px; padding: 9px 12px; font-size: 13.5px; line-height: 1.45; }
+  .bubble.user { align-self: flex-end; background: rgba(91,140,255,.24); border: 1px solid rgba(91,140,255,.4); color: var(--ink); border-bottom-right-radius: 6px; }
+  .bubble.assistant { align-self: flex-start; background: var(--glass-strong); border: 1px solid var(--line); color: var(--ink); border-bottom-left-radius: 6px; }
+  .bubble p { margin: 0; white-space: pre-line; }
+  .chat-steps { margin: 4px 0 6px; font-size: 11.5px; color: var(--ink-muted); }
+  .chat-steps .steps-toggle { margin-bottom: 5px; }
+  .chat-steps ul { margin: 0; padding-left: 16px; }
+  .chat-steps li { margin: 2px 0; }
+  .chat-working { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-muted); }
+  .chat-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chat-chip { font-size: 12px; padding: 5px 11px; }
+  .chat-suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .suggest-btn {
+    appearance: none; border: 1px dashed rgba(91,140,255,.5); background: none; color: var(--accent-deep);
+    font: inherit; font-size: 12px; font-weight: 600; padding: 5px 11px; border-radius: 999px; cursor: pointer;
+  }
+  .suggest-btn:hover { border-style: solid; border-color: var(--accent-deep); }
+  .remember-chip {
+    display: inline-flex; align-items: center; gap: 7px; margin-top: 8px; font-size: 11.5px; font-weight: 600;
+    color: var(--ink); border: 1px solid var(--accent-deep); border-radius: 999px; padding: 4px 6px 4px 11px;
+    background: rgba(91,140,255,.14);
+  }
+  .remember-chip button {
+    appearance: none; border: 1px solid rgba(91,140,255,.4); background: var(--glass-strong); color: var(--ink);
+    font: inherit; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; cursor: pointer;
+  }
+  .chat-foot-note { flex: none; font-size: 10.5px; line-height: 1.45; color: var(--ink-muted); }
+  .taste-panel {
+    position: fixed; left: 50%; bottom: 168px; transform: translateX(-50%); z-index: 45;
+    width: min(440px, 92vw); max-height: 58vh; overflow-y: auto; overscroll-behavior: contain;
+    pointer-events: auto; padding: 16px 18px; border-radius: 20px; text-align: left;
+    background: var(--glass-strong); backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px);
+    border: 1px solid rgba(255,255,255,.95); box-shadow: 0 24px 60px rgba(91,140,255,.22);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .taste-panel[hidden] { display: none; }
+  .taste-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .taste-head h3 { margin: 0; font-family: var(--display); font-size: 20px; color: var(--ink); }
+  .taste-entry { display: flex; align-items: flex-start; gap: 8px; padding: 8px 0; border-top: 1px solid rgba(91,140,255,.18); }
+  .taste-entry .taste-what { flex: 1; min-width: 0; font-size: 13px; color: var(--ink); }
+  .taste-entry .taste-quote { display: block; font-size: 11.5px; color: var(--ink-muted); margin-top: 2px; }
+  .taste-delete {
+    appearance: none; flex: none; width: 28px; height: 28px; border-radius: 50%; cursor: pointer;
+    border: 1px solid rgba(91,140,255,.35); background: var(--glass-strong); color: var(--ink); font-size: 15px; line-height: 1;
+  }
+  .taste-foot { display: flex; gap: 8px; align-items: center; }
+  .taste-foot .forget-all.confirm { border-color: var(--pink); color: var(--ink); background: rgba(255,86,140,.2); }
   .corner-notes {
     position: fixed; left: 24px; bottom: 18px; z-index: 60;
     display: flex; flex-direction: column; align-items: flex-start; gap: 8px; pointer-events: none;
@@ -334,7 +405,18 @@
     <div class="status" id="status" role="status" aria-live="polite">
       <span id="statusText"></span>
       <button class="reset-btn" id="resetBtn" type="button">Reset</button>
+      <button class="reset-btn" id="personBackBtn" type="button">Back</button>
     </div>
+    <section class="chat-panel" id="chatPanel" aria-label="Chat with Movify">
+      <div class="chat-head">
+        <span class="chat-title">Movify chat</span>
+        <button type="button" id="tasteBtn">My taste</button>
+        <button type="button" id="newChatBtn">New chat</button>
+        <button type="button" id="chatToggleBtn" aria-expanded="true">Collapse</button>
+      </div>
+      <div class="chat-log" id="chatLog" role="log" aria-live="polite" aria-label="Chat messages"></div>
+      <div class="chat-foot-note">Preview agent: works on the sample titles. Real AI, web search and live ratings come with the app. Saved only in this browser for now. New chat clears this conversation, not your memory.</div>
+    </section>
     <form class="prompt-pill" id="promptForm" autocomplete="off">
       <label for="query" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);">Describe what you feel like watching</label>
       <input id="query" name="query" type="text" placeholder="Something like Dark, but less confusing" maxlength="160" spellcheck="false">
@@ -344,6 +426,15 @@
     </form>
     <div class="hint" id="hint">Swipe to spin, pinch to zoom, click a poster</div>
   </div>
+
+  <section class="taste-panel" id="tastePanel" hidden aria-label="My taste">
+    <div class="taste-head"><h3>My taste</h3><button type="button" class="taste-delete" id="tasteCloseBtn" aria-label="Close my taste">×</button></div>
+    <div id="tasteList"></div>
+    <div class="taste-foot">
+      <button type="button" class="reset-btn forget-all" id="forgetAllBtn">Forget everything</button>
+      <span class="chat-foot-note">Saved only in this browser for now.</span>
+    </div>
+  </section>
 
   <div class="corner-notes">
     <button class="undo-btn" id="undoBtn" type="button" aria-label="Undo last reaction">Undo</button>
@@ -363,15 +454,16 @@
       <div class="eyebrow" id="detailEyebrow"></div>
       <h2 id="detailTitle"></h2>
       <div class="meta" id="detailMeta"></div>
-      <div style="margin-top:10px"><span class="chip mood-chip" id="detailMood"></span></div>
+      <div style="margin-top:10px" id="detailMoodWrap"><span class="chip mood-chip" id="detailMood"></span></div>
     </div>
     <button class="close-btn" id="closeDetail" type="button" aria-label="Close details">×</button>
   </div>
-  <div><div class="section-label">Why you'll like it</div><p class="why-line" id="detailWhy"></p></div>
-  <div><div class="section-label">Ratings</div><div class="ratings" id="detailRatings"></div></div>
+  <div id="detailWhySection"><div class="section-label">Why you'll like it</div><p class="why-line" id="detailWhy"></p></div>
+  <div id="detailRatingsSection"><div class="section-label">Ratings</div><div class="ratings" id="detailRatings"></div></div>
   <div><div class="section-label">Cast and director</div><div class="cast-row" id="detailCast" tabindex="0" role="region" aria-label="Cast and director — scroll horizontally"></div></div>
-  <div><div class="section-label">Where to watch</div><div class="chips" id="detailWatch"></div></div>
-  <div><div class="section-label">Why people love it</div><p class="quote" id="detailLove"></p></div>
+  <div id="detailWatchSection"><div class="section-label">Where to watch</div><div class="chips" id="detailWatch"></div></div>
+  <div id="detailLoveSection"><div class="section-label">Why people love it</div><p class="quote" id="detailLove"></p></div>
+  <p class="extra-note" id="detailExtraNote" hidden>Full details will load from TMDB in the real app</p>
   </div>
   <div class="actions" id="detailActions">
     <button class="action-btn" type="button" data-kind="love" aria-pressed="false">Love it</button>
@@ -486,6 +578,78 @@ const CAST_BY_ID = {
   'paddington-2': [['Paul King','Director'],['Ben Whishaw','Cast'],['Hugh Grant','Cast'],['Sally Hawkins','Cast'],['Hugh Bonneville','Cast']],
   'memories-of-murder': [['Bong Joon-ho','Director'],['Song Kang-ho','Cast'],['Kim Sang-kyung','Cast'],['Park Hae-il','Cast']]
 };
+/* Person-view-only extra titles (never in DATA, so never in Galaxy, vault, ask or the sr list).
+   One entry per title+year; shared titles merge their credits. Textures are built lazily in the
+   scene the first time a person view needs them, then cached and reused across switches. */
+const EXTRA_PEOPLE = [
+  ['Denis Villeneuve','Director', [['Incendies',2010],['Sicario',2015],['Arrival',2016],['Blade Runner 2049',2017]]],
+  ['Hugh Jackman','Cast', [['The Prestige',2006],['Les Misérables',2012],['Logan',2017]]],
+  ['Jake Gyllenhaal','Cast', [['Donnie Darko',2001],['Zodiac',2007],['Nightcrawler',2014]]],
+  ['Bong Joon-ho','Director', [['Mother',2009],['Snowpiercer',2013],['Parasite',2019]]],
+  ['Song Kang-ho','Cast', [['The Host',2006],['Snowpiercer',2013],['Parasite',2019]]],
+  ['Park Chan-wook','Director', [['Oldboy',2003],['Lady Vengeance',2005],['Decision to Leave',2022]]],
+  ['Lee Chang-dong','Director', [['Peppermint Candy',1999],['Secret Sunshine',2007],['Poetry',2010]]],
+  ['Steven Yeun','Cast', [['Okja',2017],['Minari',2020],['Nope',2022]]],
+  ['Makoto Shinkai','Director', [['5 Centimeters per Second',2007],['Weathering with You',2019],['Suzume',2022]]],
+  ['Satoshi Kon','Director', [['Millennium Actress',2001],['Tokyo Godfathers',2003],['Paprika',2006]]],
+  ['David Fincher','Director', [['Se7en',1995],['Fight Club',1999],['Zodiac',2007],['The Social Network',2010]]],
+  ['Rosamund Pike','Cast', [['Pride & Prejudice',2005],['I Care a Lot',2020],['Saltburn',2023]]],
+  ['Anurag Kashyap','Director', [['Black Friday',2004],['Dev.D',2009],['Gangs of Wasseypur',2012]]],
+  ['Sriram Raghavan','Director', [['Johnny Gaddaar',2007],['Badlapur',2015],['Merry Christmas',2024]]],
+  ['Ayushmann Khurrana','Cast', [['Vicky Donor',2012],['Dum Laga Ke Haisha',2015],['Article 15',2019]]],
+  ['Tabu','Cast', [['Maqbool',2003],['Haider',2014],['Drishyam',2015]]],
+  ['Vidya Balan','Cast', [['Parineeta',2005],['The Dirty Picture',2011],['Tumhari Sulu',2017]]],
+  ['Nawazuddin Siddiqui','Cast', [['Gangs of Wasseypur',2012],['The Lunchbox',2013],['Raman Raghav 2.0',2016]]],
+  ['Michael Haneke','Director', [['Funny Games',1997],['The White Ribbon',2009],['Amour',2012]]],
+  ['Alejandro González Iñárritu','Director', [['21 Grams',2003],['Babel',2006],['Birdman',2014],['The Revenant',2015]]],
+  ['Hugh Grant','Cast', [['Notting Hill',1999],['About a Boy',2002],['Heretic',2024]]],
+  ['Ethan Hawke','Cast', [['Before Sunrise',1995],['Gattaca',1997],['Training Day',2001]]]
+];
+const EXTRA_DATA = [];
+const EXTRA_BY_ID = Object.create(null);
+for (const [personName, personRole, titles] of EXTRA_PEOPLE) {
+  for (const [title, year] of titles) {
+    const key = title + '|' + year;
+    let item = EXTRA_DATA.find(d => d.key === key);
+    if (!item) {
+      const slug = title.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+      item = { key, id:'extra-' + slug + '-' + year, title, year, type:'Film', motif:EXTRA_DATA.length % 11,
+        ignored:0, mood:'daylight', index:DATA.length + EXTRA_DATA.length, credits:{} };
+      EXTRA_DATA.push(item); EXTRA_BY_ID[item.id] = item;
+    }
+    item.credits[personName] = personRole;
+  }
+}
+const ALL_BY_ID = { ...BY_ID, ...EXTRA_BY_ID };
+/* Structured tags for the local matcher: country/lang, genres, tone, themes, pace, confusion 1-5,
+   violence 0-5 (4+ reads as gore-level), runtime minutes (episode runtime for series). */
+const TAGS_BY_ID = {
+  coherence:{country:'USA',lang:'English',genres:['sci-fi','thriller','drama'],tone:['tense','paranoid'],themes:['time','relationships'],pace:'medium',confusion:3,violence:2,runtime:89},
+  burning:{country:'Korea',lang:'Korean',genres:['drama','thriller','mystery'],tone:['slow','dread'],themes:['obsession','class'],pace:'slow',confusion:3,violence:1,runtime:148},
+  ugly:{country:'India',lang:'Hindi',genres:['crime','thriller','drama'],tone:['dark','brutal'],themes:['corruption','missing child'],pace:'fast',confusion:2,violence:4,runtime:128},
+  dark:{country:'Germany',lang:'German',genres:['sci-fi','drama','mystery'],tone:['dark','complex'],themes:['time','family'],pace:'medium',confusion:5,violence:2,runtime:53},
+  prisoners:{country:'USA',lang:'English',genres:['crime','thriller','drama'],tone:['dark','tense'],themes:['vigilante','morality'],pace:'slow',confusion:2,violence:3,runtime:153},
+  andhadhun:{country:'India',lang:'Hindi',genres:['comedy','thriller','crime'],tone:['dark','witty'],themes:['mistaken identity','music'],pace:'fast',confusion:3,violence:2,runtime:139},
+  timecrimes:{country:'Spain',lang:'Spanish',genres:['sci-fi','thriller'],tone:['tense','clever'],themes:['time loop'],pace:'fast',confusion:2,violence:2,runtime:92},
+  predestination:{country:'Australia',lang:'English',genres:['sci-fi','thriller','drama'],tone:['mind-bending','dark'],themes:['paradox','identity'],pace:'medium',confusion:4,violence:2,runtime:90},
+  counterpart:{country:'USA',lang:'English',genres:['sci-fi','spy','drama'],tone:['cold','melancholic'],themes:['parallel world','espionage'],pace:'slow',confusion:3,violence:2,runtime:60},
+  tumbbad:{country:'India',lang:'Hindi',genres:['horror','fantasy','drama'],tone:['dark','folk'],themes:['greed','mythology'],pace:'medium',confusion:3,violence:4,runtime:104},
+  'perfect-blue':{country:'Japan',lang:'Japanese',genres:['animation','thriller','mystery'],tone:['dark','psychological'],themes:['identity','fame'],pace:'medium',confusion:4,violence:3,runtime:81},
+  handmaiden:{country:'Korea',lang:'Korean',genres:['thriller','romance','drama'],tone:['lush','playful','dark'],themes:['con','heist'],pace:'medium',confusion:3,violence:3,runtime:144},
+  severance:{country:'USA',lang:'English',genres:['sci-fi','drama','thriller'],tone:['unsettling','satirical'],themes:['work','identity'],pace:'slow',confusion:3,violence:1,runtime:50},
+  'mr-robot':{country:'USA',lang:'English',genres:['drama','thriller'],tone:['paranoid','intense'],themes:['hacking','anxiety'],pace:'medium',confusion:4,violence:2,runtime:46},
+  'paatal-lok':{country:'India',lang:'Hindi',genres:['crime','thriller','drama'],tone:['gritty','dark'],themes:['investigation','society'],pace:'medium',confusion:3,violence:3,runtime:49},
+  'your-name':{country:'Japan',lang:'Japanese',genres:['animation','romance','fantasy'],tone:['hopeful','bittersweet','light'],themes:['body-swap','longing','time'],pace:'medium',confusion:2,violence:0,runtime:106},
+  cache:{country:'France',lang:'French',genres:['thriller','drama','mystery'],tone:['unsettling','moral'],themes:['surveillance','guilt'],pace:'slow',confusion:4,violence:1,runtime:117},
+  'amores-perros':{country:'Mexico',lang:'Spanish',genres:['drama','thriller'],tone:['raw','intense'],themes:['fate','colliding lives'],pace:'fast',confusion:3,violence:4,runtime:154},
+  'lives-of-others':{country:'Germany',lang:'German',genres:['drama','thriller'],tone:['quiet','humane'],themes:['surveillance','love'],pace:'slow',confusion:2,violence:1,runtime:137},
+  'gone-girl':{country:'USA',lang:'English',genres:['thriller','drama','mystery'],tone:['dark','witty','cynical'],themes:['marriage','media'],pace:'medium',confusion:3,violence:3,runtime:149},
+  devilman:{country:'Japan',lang:'Japanese',genres:['animation','horror','action'],tone:['wild','intense'],themes:['apocalypse'],pace:'fast',confusion:2,violence:5,runtime:25},
+  kahaani:{country:'India',lang:'Hindi',genres:['thriller','mystery','drama'],tone:['tense','hopeful'],themes:['search','motherhood'],pace:'medium',confusion:3,violence:2,runtime:122},
+  'paddington-2':{country:'UK',lang:'English',genres:['comedy','family','fantasy'],tone:['happy','warm','light'],themes:['kindness','community'],pace:'fast',confusion:1,violence:0,runtime:103},
+  'memories-of-murder':{country:'Korea',lang:'Korean',genres:['crime','thriller','drama'],tone:['dark','procedural'],themes:['serial killer','memory'],pace:'slow',confusion:2,violence:3,runtime:131}
+};
+for (const d of DATA) d.tags = TAGS_BY_ID[d.id];
 
 /* ---------- Mood themes: one table drives CSS vars + shader uniforms ---------- */
 const MOOD_BY_ID = {
@@ -589,6 +753,84 @@ function scoreAria(name, v) {
 function seeded(n) { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
 
 const state = { view:'galaxy', picks:[], selected:null, reactions:Object.create(null), history:[] };
+/* ---- Taste memory (localStorage here; a server store replaces load/save later) ---- */
+const TASTE_KEY = 'movify-taste-v1';
+const TASTE_KINDS = ['avoid','like','dislike','seen','loved','not-for-me','people','language','mood'];
+let tasteEntries = [];
+const memoryUndoStack = [];
+function loadTaste() {
+  try {
+    const raw = localStorage.getItem(TASTE_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    tasteEntries = Array.isArray(arr) ? arr.filter(e => e && TASTE_KINDS.includes(e.kind) && typeof e.value === 'string' && e.value && typeof e.id === 'string') : [];
+  } catch (_) { tasteEntries = []; }
+}
+function saveTaste() { try { localStorage.setItem(TASTE_KEY, JSON.stringify(tasteEntries)); } catch (_) {} }
+function tasteSlug(v) { return String(v).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'x'; }
+function tasteTitleName(value) { const t = ALL_BY_ID[value]; return t ? t.title : value; }
+function plainMemory(entry) {
+  const v = entry.value;
+  if (entry.kind === 'avoid' || entry.kind === 'dislike') return 'no ' + (v === 'gore' ? 'gore' : v);
+  if (entry.kind === 'seen') return "seen " + tasteTitleName(v);
+  if (entry.kind === 'loved') return "loved " + tasteTitleName(v);
+  if (entry.kind === 'not-for-me') return "not for me: " + tasteTitleName(v);
+  if (entry.kind === 'language' && v === 'subtitles') return 'subtitles are fine';
+  if (entry.kind === 'people') return v;
+  return v;
+}
+function plainMemorySentence(entry) {
+  const p = plainMemory(entry);
+  if (entry.kind === 'seen') return "You've seen " + tasteTitleName(entry.value);
+  if (entry.kind === 'loved') return "You loved " + tasteTitleName(entry.value);
+  if (entry.kind === 'not-for-me') return tasteTitleName(entry.value) + " is not for you";
+  if (entry.kind === 'avoid') return "Always avoid " + entry.value;
+  if (entry.kind === 'dislike') return "You dislike " + entry.value;
+  if (entry.kind === 'like') return "You like " + entry.value;
+  if (entry.kind === 'language') return entry.value === 'subtitles' ? "You don't mind subtitles" : "Language: " + entry.value;
+  if (entry.kind === 'people') return "Interested in " + entry.value;
+  if (entry.kind === 'mood') return "Mood: " + entry.value;
+  return p;
+}
+function snapshotTaste() { memoryUndoStack.push(JSON.parse(JSON.stringify(tasteEntries))); if (memoryUndoStack.length > 30) memoryUndoStack.shift(); }
+function addTaste(input, snapshot) {
+  if (!input || !TASTE_KINDS.includes(input.kind) || typeof input.value !== 'string' || !input.value.trim()) return null;
+  if (snapshot) snapshotTaste();
+  const value = input.value.trim();
+  const id = input.kind + '-' + tasteSlug(value);
+  const opposite = entry =>
+    (input.kind === 'avoid' && entry.kind === 'like' && entry.value === value) ||
+    (input.kind === 'like' && (entry.kind === 'avoid' || entry.kind === 'dislike') && entry.value === value) ||
+    (input.kind === 'dislike' && entry.kind === 'like' && entry.value === value) ||
+    (['seen','loved','not-for-me'].includes(input.kind) && ['seen','loved','not-for-me'].includes(entry.kind) && entry.value === value);
+  tasteEntries = tasteEntries.filter(e => !opposite(e));
+  const entry = { id, kind: input.kind, value,
+    strength: input.strength === 'always' ? 'always' : 'usually',
+    source: input.source === 'reaction' ? 'reaction' : 'said',
+    quote: typeof input.quote === 'string' ? input.quote.slice(0, 200) : '',
+    date: new Date().toISOString() };
+  const at = tasteEntries.findIndex(e => e.id === id);
+  if (at >= 0) tasteEntries[at] = entry; else tasteEntries.push(entry);
+  saveTaste();
+  return entry;
+}
+function removeTaste(id, snapshot) {
+  const at = tasteEntries.findIndex(e => e.id === id);
+  if (at < 0) return false;
+  if (snapshot) snapshotTaste();
+  tasteEntries.splice(at, 1); saveTaste(); return true;
+}
+function undoMemory() {
+  const prev = memoryUndoStack.pop();
+  if (!prev) return false;
+  tasteEntries = prev; saveTaste(); return true;
+}
+function syncReactionTaste(id) {
+  tasteEntries = tasteEntries.filter(e => !(e.source === 'reaction' && e.value === id && ['seen','loved','not-for-me'].includes(e.kind)));
+  const r = state.reactions[id];
+  if (r) addTaste({ kind: r === 'love' ? 'loved' : r === 'not' ? 'not-for-me' : 'seen', value: id, strength: 'always', source: 'reaction', quote: ALL_BY_ID[id] ? ALL_BY_ID[id].title : id }, false);
+  else saveTaste();
+}
+loadTaste();
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
 let sceneAPI = null;
 
@@ -610,7 +852,7 @@ function setStatus(text) {
 function syncReactionsUI() {
   undoBtn.classList.toggle('show', state.history.length > 0);
   const last = state.history[state.history.length - 1];
-  if (last) undoBtn.setAttribute('aria-label', 'Undo ' + last.kind + ' for ' + BY_ID[last.id].title);
+  if (last) undoBtn.setAttribute('aria-label', 'Undo ' + last.kind + ' for ' + ALL_BY_ID[last.id].title);
   const cur = state.selected ? state.reactions[state.selected] : null;
   for (const b of detailEl.querySelectorAll('.action-btn')) b.setAttribute('aria-pressed', String(cur === b.dataset.kind));
   if (sceneAPI) sceneAPI.syncReactions();
@@ -622,6 +864,7 @@ function applyReaction(kind) {
   if (prev === kind) return;
   state.reactions[id] = kind;
   state.history.push({ id, prev, kind });
+  syncReactionTaste(id);
   syncReactionsUI();
 }
 function undoReaction() {
@@ -629,6 +872,7 @@ function undoReaction() {
   if (!last) return;
   if (last.prev) state.reactions[last.id] = last.prev;
   else delete state.reactions[last.id];
+  syncReactionTaste(last.id);
   syncReactionsUI();
 }
 function initialsFor(name) {
@@ -648,19 +892,687 @@ function updateCastFade() {
   else if (fadeRight) img = 'linear-gradient(to right, #000 calc(100% - 24px), transparent)';
   el.style.webkitMaskImage = img; el.style.maskImage = img;
 }
+/* ---- Local agent brain: async generator of step/action/message events ----
+   The UI consumes only these events, so a server agent can stream the same shapes later. */
+const brainSleep = ms => new Promise(r => setTimeout(r, ms));
+function brainNorm(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim(); }
+function levDist(a, b) {
+  const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
+  let prev = Array.from({length: n + 1}, (_, j) => j);
+  for (let i = 1; i <= m; i++) { const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; }
+  return prev[n];
+}
+function fuzzyWord(word, pool) {
+  return pool.some(w => w === word || (word.length >= 4 && levDist(word, w) <= (word.length >= 7 ? 2 : 1)));
+}
+function resolveTitleFromText(text) {
+  const t = ' ' + brainNorm(text) + ' ';
+  const all = Object.values(ALL_BY_ID).sort((a, b) => brainNorm(b.title).length - brainNorm(a.title).length);
+  for (const item of all) { const nt = brainNorm(item.title); if (nt.length >= 3 && t.includes(' ' + nt + ' ') || t.includes(nt)) return item; }
+  const words = brainNorm(text).split(' ').filter(Boolean);
+  let best = null, bestScore = 0;
+  for (const item of all) {
+    const tw = brainNorm(item.title).split(' ').filter(Boolean);
+    if (!tw.length) continue;
+    const hits = tw.filter(w => fuzzyWord(w, words)).length;
+    const score = hits / tw.length;
+    if (score >= 0.99 && tw.length >= 2 && score > bestScore) { best = item; bestScore = score; }
+  }
+  return best;
+}
+function allPeopleNames() {
+  const names = new Set();
+  for (const list of Object.values(CAST_BY_ID)) for (const [n] of list) names.add(n);
+  for (const [n] of EXTRA_PEOPLE) names.add(n);
+  return [...names];
+}
+function resolvePersonFromText(text) {
+  const t = brainNorm(text);
+  const names = allPeopleNames().sort((a, b) => brainNorm(b).length - brainNorm(a).length);
+  for (const n of names) { const nn = brainNorm(n); if (nn.length >= 4 && t.includes(nn)) return n; }
+  const words = t.split(' ').filter(Boolean);
+  for (const n of names) {
+    const nw = brainNorm(n).split(' ').filter(Boolean);
+    if (nw.length >= 2 && nw.every(w => fuzzyWord(w, words))) return n;
+  }
+  return null;
+}
+function creditsOf(item) {
+  if (EXTRA_BY_ID[item.id]) return Object.entries(item.credits).map(([name, role]) => ({ name, role }));
+  return (CAST_BY_ID[item.id] || []).map(([name, role]) => ({ name, role }));
+}
+function leadsOf(item) { return creditsOf(item).filter(c => c.role !== 'Cast'); }
+function filmographyIds(name) { return personFilmography(name).map(d => d.id); }
+function brainPlainEntry(entry) { return plainMemory(entry); }
+function brainMemoryFilter(items, memory, opts) {
+  const keep = [], penalties = new Map(); let excluded = [];
+  const explicitWords = opts.explicitWords || '';
+  for (const item of items) {
+    let drop = false; const why = [];
+    for (const e of memory || []) {
+      if ((e.kind === 'seen' || e.kind === 'not-for-me') && e.value === item.id && !(opts.explicitIds || new Set()).has(item.id)) { drop = true; why.push(tasteTitleName(e.value)); }
+      else if (e.kind === 'avoid' && e.strength === 'always') {
+        const v = brainNorm(e.value);
+        if (explicitWords.includes(v)) continue;
+        if (v === 'gore' || v === 'gory' || v === 'violence') { if (!opts.explicitGore && item.tags && item.tags.violence >= 4) { drop = true; why.push('gore'); } }
+        else if (item.tags && (item.tags.genres.includes(v) || brainNorm(item.tags.country) === v || brainNorm(item.tags.lang) === v)) { drop = true; why.push(e.value); }
+      } else if (e.kind === 'avoid' && e.strength !== 'always') {
+        const v = brainNorm(e.value);
+        if ((v === 'gore' || v === 'violence') && item.tags && item.tags.violence >= 4) penalties.set(item.id, (penalties.get(item.id) || 0) + 4);
+        else if (item.tags && item.tags.genres.includes(v)) penalties.set(item.id, (penalties.get(item.id) || 0) + 4);
+      }
+      if (e.kind === 'like' && item.tags) {
+        const v = brainNorm(e.value);
+        if (v.split(' ').some(w => item.tags.genres.includes(w) || item.tags.tone.includes(w) || item.tags.pace === w)) penalties.set(item.id, (penalties.get(item.id) || 0) - 3);
+      }
+    }
+    if (why.length) excluded.push(...why); else keep.push(item);
+  }
+  return { keep, penalties, excluded: [...new Set(excluded)] };
+}
+function brainBoosts(items, memory) {
+  const loved = new Set((memory || []).filter(e => e.kind === 'loved').map(e => e.value));
+  for (const it of items) if (loved.has(it.id)) it._score = (it._score || 0) + 5;
+}
+function similarScore(seed, item) {
+  if (!seed.tags || !item.tags) return 0;
+  let s = 0;
+  if (seed.mood === item.mood) s += 3;
+  for (const g of item.tags.genres) if (seed.tags.genres.includes(g)) s += 2;
+  for (const t of item.tags.themes) if (seed.tags.themes.includes(t)) s += 1;
+  if (seed.tags.country === item.tags.country) s += 2;
+  if (seed.tags.lang === item.tags.lang) s += 1;
+  if (leadsOf(seed).some(l => leadsOf(item).some(x => x.name === l.name))) s += 3;
+  return s;
+}
+function suggestionsFor(ids, extra) {
+  const items = ids.map(id => ALL_BY_ID[id]).filter(Boolean);
+  const out = [];
+  const push = s => { if (s && !out.includes(s) && out.length < 4) out.push(s); };
+  if (items.some(i => i.type === 'Series') && items.some(i => i.type === 'Film')) push('Only series');
+  if (items.some(i => (i.ignored || 0) > 0)) push('More underrated');
+  if (items.some(i => i.tags && (i.tags.violence >= 3 || i.tags.tone.includes('dark')))) push('Something lighter');
+  if (items.length >= 2) push('More like the second one');
+  if (extra) for (const e of extra) push(e);
+  if (!items.some(i => i.type === 'Series')) push('Only series');
+  push('Start over');
+  return out.slice(0, 4);
+}
+function detectStatements(message) {
+  const out = []; const lower = ' ' + message.toLowerCase() + ' ';
+  const cleanObj = s => s.replace(/\b(remember that|please|tonight|again)\b/g, '').replace(/[,.;]+$/, '').trim();
+  let m = lower.match(/i\s*(?:really\s+)?(?:hate|can't stand|cant stand|don't like|dont like|dislike)\s+(.+?)(?:,| please|$)/);
+  if (m) { const obj = cleanObj(m[1]); const t = resolveTitleFromText(obj); if (t) out.push({ kind: 'dislike', value: t.id, strength: 'always', source: 'said', quote: message.trim() }); else if (obj) out.push({ kind: 'avoid', value: obj, strength: 'always', source: 'said', quote: message.trim() }); }
+  m = lower.match(/i\s*(?:always\s+)?(?:love|like|prefer)\s+(.+?)(?:,| please|$)/);
+  if (m) { const obj = cleanObj(m[1]); const t = resolveTitleFromText(obj); if (t && !/(thriller|horror|comedy)$/.test(obj)) out.push({ kind: 'loved', value: t.id, strength: 'always', source: 'said', quote: message.trim() }); else if (obj) out.push({ kind: 'like', value: obj, strength: 'usually', source: 'said', quote: message.trim() }); }
+  m = lower.match(/i\s*don't mind\s+(.+?)(?:,| please|$)/) || lower.match(/i\s*dont mind\s+(.+?)(?:,| please|$)/);
+  if (m) out.push({ kind: 'language', value: cleanObj(m[1]), strength: 'usually', source: 'said', quote: message.trim() });
+  m = lower.match(/(?:i've seen|i have seen|ive seen)\s+(.+?)(?:,| and give| and show| and suggest| please|$)/);
+  if (m) { const t = resolveTitleFromText(m[1]); if (t) out.push({ kind: 'seen', value: t.id, strength: 'always', source: 'said', quote: message.trim() }); }
+  m = lower.match(/always (?:avoid|remember no|skip)\s+(gore|horror|romance|violence|comedy|thriller)/);
+  if (m && !out.some(o => o.value === m[1])) out.push({ kind: 'avoid', value: m[1], strength: 'always', source: 'said', quote: message.trim() });
+  return out;
+}
+async function* askMovify({ message, history, state, tasteReactions }) {
+  const memory = (state && state.memory) || tasteReactions || [];
+  const reactions = (state && state.reactions) || {};
+  const raw = String(message || '');
+  const msg = raw.toLowerCase();
+  const norm = brainNorm(raw);
+  const lastIds = (state && state.lastResultIds) || [];
+  const lastItems = lastIds.map(id => ALL_BY_ID[id]).filter(Boolean).filter(i => DATA.includes(i));
+  // Off-topic / weather
+  if (/\bweather\b|temperature|rain today|stock market|football|recipe|what'?s the news|politics/.test(msg) && !/(movie|film|watch|thriller|horror|comedy)/.test(msg)) {
+    yield { type: 'step', tool: 'local-matcher', label: 'Checking whether that is a movie request' }; await brainSleep(300);
+    yield { type: 'message', text: "I can't check the weather — I'm just your movie guide here. Tell me a mood, or a title you loved, and I'll find something to watch.", titleIds: [], suggestions: ['Something happy', 'A mind-bending series', 'Start over'] };
+    return;
+  }
+  if (msg.trim() === 'start over' || msg.trim() === 'start again') {
+    yield { type: 'action', name: 'reset', args: {} };
+    yield { type: 'message', text: "Fresh start — I've cleared this conversation (your taste memory stays). What are you in the mood for?", titleIds: [], suggestions: ['Something happy', 'An underrated thriller', 'Only series'] };
+    return;
+  }
+  if (/^\s*undo\b/.test(msg) && !/(movie|film|thriller|horror|comedy|watch)/.test(msg)) {
+    yield { type: 'step', tool: 'memory', label: 'Undoing the last change' }; await brainSleep(300);
+    yield { type: 'action', name: 'undo', args: {} };
+    yield { type: 'message', text: "Undone.", titleIds: [], suggestions: suggestionsFor([], ['Something happy']) };
+    return;
+  }
+  // Memory: forget requests
+  if (/forget/.test(msg)) {
+    yield { type: 'step', tool: 'memory', label: 'Checking what I have saved about you' }; await brainSleep(300);
+    if (/forget everything|forget all/.test(msg)) {
+      for (const e of memory) yield { type: 'action', name: 'forget', args: { id: e.id } };
+      yield { type: 'message', text: "Done — I've forgotten everything you told me.", titleIds: [], suggestions: suggestionsFor([], ['Something happy']) };
+      return;
+    }
+    const target = brainNorm(msg.replace(/forget(?: that)?(?: i)?(?: hate| love| like| really)?/, ''));
+    const hit = memory.find(e => { const v = brainNorm(e.value); const p = brainNorm(plainMemory(e)); return target && (v === target || p.includes(target) || target.includes(v) || v.includes(target)); });
+    if (hit) {
+      yield { type: 'action', name: 'forget', args: { id: hit.id } };
+      yield { type: 'message', text: "Done — I've forgotten that (" + plainMemory(hit) + ").", titleIds: [], suggestions: suggestionsFor([], ['Something lighter']) };
+    } else {
+      yield { type: 'message', text: "I don't have that saved — nothing to forget there.", titleIds: [], suggestions: suggestionsFor([], ['Something happy']) };
+    }
+    return;
+  }
+  // What do you know about me?
+  if (/what do you know about me|what have you learned|my taste/.test(msg) && /know|learned|about me/.test(msg)) {
+    yield { type: 'step', tool: 'memory', label: 'Checking your taste memory' }; await brainSleep(300);
+    const text = memory.length ? 'Here is what I remember:\n' + memory.map(e => '• ' + plainMemorySentence(e)).join('\n') : "You haven't told me anything lasting yet — react to a title, or say something like “I hate gore”, and I'll remember it here.";
+    yield { type: 'message', text, titleIds: [], suggestions: suggestionsFor([], ['Something happy']) };
+    return;
+  }
+  // Lasting memory statements (learned before any search, remembered chip follows)
+  const statements = detectStatements(raw);
+  const statementOnly = statements.length > 0 && !/(something|give me|show me|find|suggest|similar|recommend|open|watch tonight|a \w+ (thriller|horror|comedy|film|movie|series))/.test(msg.replace(/i've seen .+?,/, ''));
+  if (statements.length) {
+    yield { type: 'step', tool: 'memory', label: 'Remembering what you told me' }; await brainSleep(300);
+    for (const s of statements) yield { type: 'action', name: 'remember', args: s };
+  }
+  if (statementOnly && statements.length) {
+    const s0 = statements[0];
+    const text = s0.kind === 'seen' ? "Noted — you've seen " + tasteTitleName(s0.value) + ". I'll leave it out of future picks."
+      : s0.kind === 'avoid' ? "Got it — no " + s0.value + ". I'll steer clear of that from now on."
+      : s0.kind === 'loved' ? "Noted — you loved " + tasteTitleName(s0.value) + ". I'll look for more like it."
+      : "Got it — I'll remember that.";
+    yield { type: 'message', text, titleIds: [], suggestions: suggestionsFor([], ['Something lighter', 'Only series']) };
+    return;
+  }
+  // Vault + most ignored (multi-step, in order)
+  if (/vault/.test(msg) || (/most ignored/.test(msg) && /open|take|show/.test(msg))) {
+    yield { type: 'step', tool: 'titles', label: 'Taking you to the underrated vault' }; await brainSleep(300);
+    yield { type: 'action', name: 'openVault', args: {} };
+    await brainSleep(300);
+    const most = DATA.reduce((a, b) => ((b.ignored || 0) > (a.ignored || 0) ? b : a), DATA[0]);
+    yield { type: 'step', tool: 'local-matcher', label: 'Finding the most ignored title' }; await brainSleep(300);
+    yield { type: 'action', name: 'openTitle', args: { id: most.id } };
+    yield { type: 'message', text: "To the vault — opening " + most.title + ", the most ignored title (" + most.ignored + "% ignored paperwork, in our sample data).", titleIds: [most.id], suggestions: ['More underrated', 'Start over'] };
+    return;
+  }
+  const contextItem = ALL_BY_ID[(state && state.openTitleId) || (state && state.lastTitleId)] || null;
+  const showFilmsIntent = /their other films|his other films|her other films|director'?s other films|show (?:me )?(?:their|his|her|the director'?s)? ?other films|other films by/.test(msg);
+  // Open a title, then show its director's films
+  const openTitleItem = /(?:^|[, ])(?:open|show me|take me to)\s+(.+)/.exec(msg) ? resolveTitleFromText(msg) : null;
+  if (showFilmsIntent && (openTitleItem || contextItem)) {
+    const item = openTitleItem || contextItem;
+    if (openTitleItem) {
+      yield { type: 'step', tool: 'titles', label: 'Opening ' + item.title }; await brainSleep(300);
+      yield { type: 'action', name: 'openTitle', args: { id: item.id } }; await brainSleep(300);
+    }
+    const lead = leadsOf(item)[0] || creditsOf(item)[0];
+    if (lead) {
+      yield { type: 'step', tool: 'people', label: 'Finding who made ' + item.title }; await brainSleep(300);
+      yield { type: 'step', tool: 'people', label: "Showing " + lead.name + "'s films" }; await brainSleep(300);
+      yield { type: 'action', name: 'showPerson', args: { name: lead.name } };
+      yield { type: 'message', text: (openTitleItem ? "Opened " + item.title + ". " : "") + "Here are " + lead.name + (lead.role === 'Cast' ? "'s" : "'s") + " films — " + lead.role.toLowerCase() + " of " + item.title + ".", titleIds: filmographyIds(lead.name), suggestions: suggestionsFor(filmographyIds(lead.name)) };
+      return;
+    }
+  }
+  if (/who (?:directed|made|created)/.test(msg) && contextItem) {
+    const lead = leadsOf(contextItem)[0] || creditsOf(contextItem)[0];
+    yield { type: 'step', tool: 'people', label: 'Checking the credits for ' + contextItem.title }; await brainSleep(300);
+    yield { type: 'message', text: contextItem.title + " was made by " + (lead ? lead.name + " (" + lead.role.toLowerCase() + ")" : "an uncredited maker in the sample data") + ".", titleIds: [contextItem.id], suggestions: ['Show their other films', 'Start over'] };
+    return;
+  }
+  if (openTitleItem && /(?:open|show me|take me to)/.test(msg)) {
+    yield { type: 'step', tool: 'titles', label: 'Opening ' + openTitleItem.title }; await brainSleep(300);
+    yield { type: 'action', name: 'openTitle', args: { id: openTitleItem.id } };
+    yield { type: 'message', text: "Opening " + openTitleItem.title + " (" + openTitleItem.year + ") for you.", titleIds: [openTitleItem.id], suggestions: suggestionsFor([openTitleItem.id]) };
+    return;
+  }
+  // Follow-up refinements of the previous result set
+  const refine = (() => {
+    if (!lastItems.length) return null;
+    if (/\bonly series\b|series only|just series/.test(msg)) return { label: 'Keeping only the series', items: lastItems.filter(i => i.type === 'Series'), text: 'From those, here are the series:' };
+    if (/only (?:movies|films)|movies only|films only/.test(msg)) return { label: 'Keeping only the films', items: lastItems.filter(i => i.type === 'Film'), text: 'From those, here are the films:' };
+    if (/\bshorter\b|shortest/.test(msg)) return { label: 'Finding the shorter ones', items: lastItems.slice().sort((a, b) => a.tags.runtime - b.tags.runtime).slice(0, 3), text: 'The shorter ones from those:' };
+    if (/\blonger\b/.test(msg)) return { label: 'Finding the longer ones', items: lastItems.slice().sort((a, b) => b.tags.runtime - a.tags.runtime).slice(0, 3), text: 'The longer ones from those:' };
+    if (/\blighter\b|less intense|gentler/.test(msg)) return { label: 'Making it lighter', items: lastItems.filter(i => i.tags.violence <= 2).sort((a, b) => a.tags.violence - b.tags.violence), text: 'A lighter cut from those:' };
+    if (/\bolder\b|earlier/.test(msg)) return { label: 'Going older', items: lastItems.filter(i => i.year <= 2010).sort((a, b) => a.year - b.year).slice(0, 5), text: 'The older ones from those:' };
+    if (/\bnewer\b|more recent/.test(msg)) return { label: 'Going newer', items: lastItems.filter(i => i.year >= 2015).sort((a, b) => b.year - a.year), text: 'The newer ones from those:' };
+    if (/more underrated|more ignored/.test(msg)) return { label: 'Finding the more underrated ones', items: lastItems.filter(i => i.ignored > 0).sort((a, b) => b.ignored - a.ignored), text: 'The more underrated ones from those:' };
+    const ord = msg.match(/(first|second|third|fourth|fifth) one/);
+    if (ord && /like|similar|more/.test(msg)) {
+      const at = { first: 0, second: 1, third: 2, fourth: 3, fifth: 4 }[ord[1]];
+      if (lastItems[at]) return { label: 'Finding titles like ' + lastItems[at].title, similarTo: lastItems[at], text: 'More like ' + lastItems[at].title + ':' };
+    }
+    if (/^(not|no)\s+(\w+)$/.test(msg.trim()) || /\bnot (korean|hindi|japanese|german|french|spanish)\b/.test(msg)) {
+      const m = msg.match(/not\s+(korean|hindi|japanese|german|french|spanish)/);
+      const country = m ? { korean: 'Korea', hindi: 'India', japanese: 'Japan', german: 'Germany', french: 'France', spanish: 'Spain' }[m[1]] : null;
+      if (country) return { label: 'Removing ' + country + ' titles', items: lastItems.filter(i => i.tags.country !== country), text: 'Without the ' + country + ' ones:' };
+    }
+    return null;
+  })();
+  if (refine) {
+    yield { type: 'step', tool: 'local-matcher', label: refine.label }; await brainSleep(300);
+    let items = refine.items;
+    if (refine.similarTo) items = DATA.filter(d => d.id !== refine.similarTo.id).map(d => ({ d, s: similarScore(refine.similarTo, d) })).sort((a, b) => b.s - a.s).slice(0, 5).map(x => x.d);
+    const mem = brainMemoryFilter(items, memory, { explicitWords: norm, explicitGore: /gore|gory|violent/.test(msg) });
+    items = mem.keep;
+    if (memory.length) { yield { type: 'step', tool: 'memory', label: 'Checking your taste' }; await brainSleep(250); }
+    if (!items.length) {
+      yield { type: 'message', text: "None of those previous picks fit that — shall I look beyond them, or pick something lighter instead?", titleIds: [], suggestions: ['Something lighter', 'Start over'] };
+      return;
+    }
+    const ids = items.map(i => i.id);
+    yield { type: 'action', name: 'showTitles', args: { ids } };
+    yield { type: 'message', text: refine.text + (mem.excluded.length ? " (I left out " + mem.excluded.join(', ') + ", as remembered.)" : ""), titleIds: ids, suggestions: suggestionsFor(ids) };
+    return;
+  }
+  // People by name
+  const person = resolvePersonFromText(raw);
+  if (person && /(by|with|films|movies|directed|starring|anything)/.test(msg)) {
+    yield { type: 'step', tool: 'people', label: 'Finding films with ' + person }; await brainSleep(300);
+    yield { type: 'action', name: 'showPerson', args: { name: person } };
+    const ids = filmographyIds(person);
+    yield { type: 'message', text: "Here are " + person + "'s films from the sample catalogue.", titleIds: ids, suggestions: suggestionsFor(ids) };
+    return;
+  }
+  // Similar-to a title, with optional less/more modifier
+  const seed = /(like|similar)/.test(msg) ? resolveTitleFromText(raw) : null;
+  if (seed && seed.tags) {
+    yield { type: 'step', tool: 'local-matcher', label: 'Finding titles like ' + seed.title }; await brainSleep(300);
+    let pool = DATA.filter(d => d.id !== seed.id).map(d => ({ d, s: similarScore(seed, d) }));
+    const lessConf = /less confusing|clearer|less tangled|easier/.test(msg), moreConf = /more confusing|more tangled/.test(msg);
+    if (lessConf) pool = pool.filter(x => x.d.tags.confusion < seed.tags.confusion);
+    if (moreConf) pool = pool.filter(x => x.d.tags.confusion > seed.tags.confusion);
+    if (/less violent|less gory|gentler/.test(msg)) pool = pool.filter(x => x.d.tags.violence < seed.tags.violence);
+    if (/faster/.test(msg)) pool = pool.filter(x => x.d.tags.pace === 'fast');
+    if (/only series/.test(msg)) pool = pool.filter(x => x.d.type === 'Series');
+    if (/only (?:movies|films)/.test(msg)) pool = pool.filter(x => x.d.type === 'Film');
+    pool.sort((a, b) => b.s - a.s || b.d.ignored - a.d.ignored);
+    let items = pool.filter(x => x.s > 0).slice(0, 8).map(x => x.d);
+    const mem = brainMemoryFilter(items, memory, { explicitWords: norm, explicitGore: /gore|gory|violent/.test(msg) });
+    items = mem.keep.slice(0, 5);
+    if (memory.length) { yield { type: 'step', tool: 'memory', label: 'Checking your taste' }; await brainSleep(250); }
+    if (!items.length) {
+      yield { type: 'message', text: "Nothing in the sample catalogue is a clear less-confusing match for " + seed.title + ". Would a slower, simpler thriller do instead?", titleIds: [], suggestions: ['A short thriller', 'Start over'] };
+      return;
+    }
+    const ids = items.map(i => i.id);
+    yield { type: 'action', name: 'showTitles', args: { ids } };
+    const modText = lessConf ? ', but less confusing' : moreConf ? ', but even more tangled' : '';
+    const memNote = [...mem.excluded];
+    if (statements.some(s => s.kind === 'seen' && s.value === seed.id)) memNote.push(seed.title);
+    yield { type: 'message', text: "Got it — like " + seed.title + modText + ". Here are the closest matches." + (memNote.length ? " I left out " + memNote.join(', ') + ", as remembered." : ""), titleIds: ids, suggestions: suggestionsFor(ids) };
+    return;
+  }
+  // General facet search
+  yield { type: 'step', tool: 'local-matcher', label: 'Matching titles from the sample catalogue' }; await brainSleep(300);
+  const countryMap = [[/(korean|korea)/, 'Korea'], [/(hindi)/, 'India'], [/(indian|india)/, 'India'], [/(japanese|japan|anime)/, 'Japan'], [/(german|germany)/, 'Germany'], [/(french|france)/, 'France'], [/(spanish|spain)/, 'Spain'], [/(mexican|mexico)/, 'Mexico']];
+  let wantCountry = null; for (const [re, c] of countryMap) if (re.test(msg)) { wantCountry = c; break; }
+  const genreMap = [[/thriller/, 'thriller'], [/horror|scary/, 'horror'], [/comedy|funny|humou?rous/, 'comedy'], [/romance|romantic/, 'romance'], [/sci-?fi|science fiction/, 'sci-fi'], [/crime/, 'crime'], [/mystery/, 'mystery'], [/fantasy/, 'fantasy'], [/animation|animated|anime/, 'animation'], [/drama/, 'drama'], [/family/, 'family'], [/action/, 'action'], [/spy/, 'spy']];
+  const wantGenres = genreMap.filter(([re]) => re.test(msg)).map(([, g]) => g);
+  const wantType = /series|show/.test(msg) ? 'Series' : /(movie|film)/.test(msg) ? 'Film' : null;
+  const decadeMatch = msg.match(/\b(1980s|80s|1990s|90s|2000s|2010s|2020s|twenty tens|twenties)\b/);
+  const decadeStart = decadeMatch ? { '1980s': 1980, '80s': 1980, '1990s': 1990, '90s': 1990, '2000s': 2000, '2010s': 2010, '2020s': 2020, 'twenty tens': 2010, 'twenties': 2020 }[decadeMatch[1]] : null;
+  const underrated = /underrated|hidden gem|overlooked|ignored/.test(msg);
+  const wantShort = /\bshort\b/.test(msg), wantLong = /\blong\b/.test(msg);
+  const wantHappy = /\bhappy\b|\bjoyful\b|uplifting|cheerful/.test(msg);
+  const wantLight = /\blight\b|lighter|warm|cozy|feel-?good/.test(msg);
+  const noGore = /(without|no|not)\s+(?:much\s+)?(?:gore|gory|blood|violence|violent)/.test(msg) || /no gore/.test(msg);
+  const noRomance = /(without|no|not)\s+romance|not romantic|no romantic/.test(msg);
+  const noSubtitles = /no subtitles|without subtitles/.test(msg);
+  const explicitGore = /gory|gore|blood|violent/.test(msg) && !noGore;
+  let pool = DATA.filter(d => {
+    const t = d.tags;
+    if (wantCountry === 'Spain' ? !(t.country === 'Spain' || t.country === 'Mexico') : wantCountry && t.country !== wantCountry) return false;
+    if (wantCountry === 'India' && /hindi/.test(msg) && t.lang !== 'Hindi') return false;
+    if (!wantGenres.every(g => t.genres.includes(g))) return false;
+    if (wantType && d.type !== wantType) return false;
+    if (decadeStart && (d.year < decadeStart || d.year > decadeStart + 9)) return false;
+    if (underrated && !(d.ignored > 0)) return false;
+    if (wantShort && t.runtime > 105) return false;
+    if (wantLong && t.runtime < 130 && d.type === 'Film') return false;
+    if (wantHappy && !(t.tone.includes('happy') || t.tone.includes('warm'))) return false;
+    if (wantLight && !wantHappy && !(t.tone.includes('light') || t.tone.includes('warm') || t.tone.includes('happy') || t.tone.includes('hopeful'))) return false;
+    if (noGore && t.violence >= 4) return false;
+    if (noRomance && t.genres.includes('romance')) return false;
+    if (noSubtitles && t.lang !== 'English') return false;
+    return true;
+  });
+  for (const d of pool) {
+    let s = (d.match || 0) * 2;
+    if (/\bslow\b/.test(msg) && tPace(d) === 'slow') s += 3;
+    if (/fast/.test(msg) && d.tags.pace === 'fast') s += 3;
+    if (/mind-?bending|confusing|twisty|puzzle/.test(msg) && d.tags.confusion >= 4) s += 3;
+    if (/dark/.test(msg) && d.tags.tone.includes('dark')) s += 2;
+    if (underrated) s += d.ignored / 20;
+    d._score = s;
+  }
+  function tPace(d) { return d.tags.pace; }
+  const mem = brainMemoryFilter(pool, memory, { explicitWords: norm, explicitGore });
+  pool = mem.keep;
+  brainBoosts(pool, memory);
+  pool.sort((a, b) => (b._score || 0) - (a._score || 0) || (b.ignored || 0) - (a.ignored || 0));
+  if (memory.length) { yield { type: 'step', tool: 'memory', label: 'Checking your taste' }; await brainSleep(250); }
+  if (!pool.length) {
+    yield { type: 'message', text: "I couldn't find a match for that in the sample titles — nothing short, horror and from the 80s, for example. Would a newer horror, or a short thriller instead, do?", titleIds: [], suggestions: ['A newer horror', 'A short thriller'] };
+    return;
+  }
+  const ids = pool.slice(0, 5).map(i => i.id);
+  yield { type: 'action', name: 'showTitles', args: { ids } };
+  const understood = [];
+  if (wantCountry) understood.push(wantCountry === 'India' && /hindi/.test(msg) ? 'Hindi' : wantCountry);
+  if (wantGenres.length) understood.push(wantGenres.join(' + '));
+  if (wantHappy) understood.push('happy');
+  if (wantShort) understood.push('short');
+  if (decadeStart) understood.push('from the ' + decadeStart + 's');
+  if (underrated) understood.push('underrated');
+  if (wantType) understood.push(wantType === 'Series' ? 'series' : 'films');
+  let text = "Here's what I found" + (understood.length ? " — " + understood.join(', ') : " for you") + ".";
+  if (mem.excluded.length) text += " I left out " + mem.excluded.join(', ') + ", as remembered.";
+  yield { type: 'message', text, titleIds: ids, suggestions: suggestionsFor(ids) };
+}
+
+const personStack = [];
+function personFilmography(name) {
+  const items = [];
+  for (const d of DATA) if ((CAST_BY_ID[d.id] || []).some(([n]) => n === name)) items.push(d);
+  for (const d of EXTRA_DATA) if (d.credits[name]) items.push(d);
+  items.sort((a, b) => a.year - b.year || a.title.localeCompare(b.title));
+  return items;
+}
+function applyPersonStatus(frame) {
+  const label = document.createElement('span');
+  label.textContent = frame.role === 'Cast' ? 'Movies with ' : 'Movies by ';
+  const strong = document.createElement('strong'); strong.textContent = frame.name;
+  statusTextEl.replaceChildren(label, strong);
+  if (frame.ids.length === 1) statusTextEl.append(document.createTextNode(' — More of their movies will load from TMDB in the real app'));
+  statusEl.classList.add('show', 'person-view');
+}
+function openPersonView(name, role) {
+  const items = personFilmography(name);
+  if (!items.length) return;
+  const frame = { name, role, originId: state.selected, originView: state.view, ids: items.map(d => d.id),
+    prevStatusHTML: statusTextEl.innerHTML, prevShow: statusEl.classList.contains('show') };
+  personStack.push(frame);
+  closeDetail();
+  setMood('daylight');
+  if (sceneAPI) sceneAPI.enterPerson(name, frame.ids);
+  applyPersonStatus(frame);
+  if (fallbackEl.classList.contains('show')) renderFallback();
+}
+function exitPersonView() {
+  const frame = personStack.pop();
+  if (!frame) return;
+  if (personStack.length) {
+    const top = personStack[personStack.length - 1];
+    if (sceneAPI) sceneAPI.enterPerson(top.name, top.ids);
+    applyPersonStatus(top);
+  } else {
+    if (sceneAPI) sceneAPI.exitPerson();
+    statusEl.classList.remove('person-view');
+    statusTextEl.innerHTML = frame.prevStatusHTML;
+    statusEl.classList.toggle('show', frame.prevShow);
+  }
+  if (fallbackEl.classList.contains('show')) renderFallback();
+  if (frame.originId) openDetail(frame.originId);
+  else setMood('daylight');
+}
+function leavePersonCleanly() {
+  if (!personStack.length) return false;
+  const bottom = personStack[0];
+  personStack.length = 0;
+  if (state.selected) closeDetail();
+  if (sceneAPI) sceneAPI.exitPerson();
+  statusEl.classList.remove('person-view');
+  statusTextEl.innerHTML = bottom.prevStatusHTML;
+  statusEl.classList.toggle('show', bottom.prevShow);
+  if (fallbackEl.classList.contains('show')) renderFallback();
+  return true;
+}
+/* ---- Chat agent dispatcher (allowlisted) + chat/taste UI ---- */
+let chatHistory = [], lastResultIds = [], lastTitleId = null, chatWorking = false, chatAbort = null;
+async function dispatchAction(ev) {
+  const name = ev && ev.name, args = (ev && ev.args) || {};
+  switch (name) {
+    case 'showTitles': {
+      if (!Array.isArray(args.ids)) return { ok: false };
+      const ids = args.ids.filter(id => ALL_BY_ID[id]).slice(0, 12);
+      lastResultIds = ids;
+      if (ids.length) lastTitleId = ids[0];
+      if (sceneAPI && ids.length) sceneAPI.enterPerson('Chat picks', ids);
+      return { ok: true, ids };
+    }
+    case 'openTitle': {
+      if (!ALL_BY_ID[args.id]) return { ok: false };
+      if (EXTRA_BY_ID[args.id] && sceneAPI && !lastResultIds.includes(args.id)) sceneAPI.enterPerson('Chat picks', [args.id]);
+      openDetail(args.id);
+      return { ok: true };
+    }
+    case 'showPerson': {
+      if (typeof args.name !== 'string' || !args.name.trim()) return { ok: false };
+      const items = personFilmography(args.name);
+      if (!items.length) return { ok: false };
+      let role = null;
+      const ctxItem = ALL_BY_ID[state.selected];
+      if (ctxItem) { const c = creditsOf(ctxItem).find(x => x.name === args.name); if (c) role = c.role; }
+      if (!role) { const ep = EXTRA_PEOPLE.find(([n]) => n === args.name); if (ep) role = ep[1]; }
+      if (!role) { for (const d of DATA) { const c = creditsOf(d).find(x => x.name === args.name); if (c) { role = c.role; break; } } }
+      openPersonView(args.name, role || 'Cast');
+      return { ok: true };
+    }
+    case 'openVault': leavePersonCleanly(); setView('vault'); return { ok: true };
+    case 'backToGalaxy': {
+      if (state.selected) closeDetail();
+      leavePersonCleanly();
+      if (state.view !== 'galaxy') setView('galaxy'); else { setStatus(''); setMood('daylight'); if (sceneAPI) sceneAPI.setView('galaxy'); }
+      return { ok: true };
+    }
+    case 'setReaction': {
+      if (!ALL_BY_ID[args.id] || !['love','not','seen'].includes(args.kind)) return { ok: false };
+      if (state.reactions[args.id] === args.kind) return { ok: true };
+      const prev = state.reactions[args.id] || null;
+      state.reactions[args.id] = args.kind;
+      state.history.push({ id: args.id, prev, kind: args.kind });
+      syncReactionTaste(args.id); syncReactionsUI();
+      return { ok: true };
+    }
+    case 'undo': if (state.history.length) undoReaction(); else undoMemory(); return { ok: true };
+    case 'setMood': if (MOODS[args.name]) setMood(args.name); return { ok: !!MOODS[args.name] };
+    case 'reset': {
+      if (state.selected) closeDetail();
+      leavePersonCleanly();
+      setMood('daylight');
+      if (sceneAPI) sceneAPI.setView(state.view);
+      lastResultIds = []; chatHistory = [];
+      return { ok: true };
+    }
+    case 'remember': {
+      const entry = addTaste(args, true);
+      return entry ? { ok: true, entry } : { ok: false };
+    }
+    case 'forget': return { ok: removeTaste(String(args.id || ''), true) };
+    default: return { ok: false };
+  }
+}
+function chatPulse() { if (sceneAPI && sceneAPI.pulse) sceneAPI.pulse(); }
+function openChatPanel() {
+  $('chatPanel').classList.add('open');
+  $('chatToggleBtn').textContent = 'Collapse';
+  $('chatToggleBtn').setAttribute('aria-expanded', 'true');
+}
+function scrollChat() { const log = $('chatLog'); log.scrollTop = log.scrollHeight; }
+function appendUserBubble(text) {
+  const bubble = document.createElement('div'); bubble.className = 'bubble user';
+  const p = document.createElement('p'); p.textContent = text; bubble.append(p);
+  $('chatLog').append(bubble); scrollChat();
+}
+function appendAssistantText(text) {
+  const bubble = document.createElement('div'); bubble.className = 'bubble assistant';
+  const p = document.createElement('p'); p.textContent = text; bubble.append(p);
+  $('chatLog').append(bubble); scrollChat();
+  return bubble;
+}
+function createWorkingBubble(stopObj) {
+  const bubble = document.createElement('div'); bubble.className = 'bubble assistant';
+  const stepsWrap = document.createElement('div'); stepsWrap.className = 'chat-steps'; stepsWrap.hidden = true;
+  const stepsList = document.createElement('ul'); stepsWrap.append(stepsList);
+  const working = document.createElement('div'); working.className = 'chat-working';
+  const label = document.createElement('span'); label.textContent = 'Movify is thinking…';
+  const stopBtn = document.createElement('button'); stopBtn.type = 'button'; stopBtn.className = 'chat-stop'; stopBtn.textContent = 'Stop';
+  stopBtn.addEventListener('click', () => { stopObj.stopped = true; });
+  working.append(label, stopBtn);
+  bubble.append(stepsWrap, working);
+  $('chatLog').append(bubble); scrollChat();
+  return { bubble, stepsWrap, stepsList, working };
+}
+function appendStep(handle, labelText) {
+  const li = document.createElement('li'); li.textContent = labelText;
+  handle.stepsList.append(li);
+  handle.stepsWrap.hidden = false;
+  scrollChat();
+}
+function finalizeBubble(handle, data) {
+  const { bubble, stepsWrap, stepsList, working } = handle;
+  working.remove();
+  const p = document.createElement('p'); p.textContent = data.text || ''; bubble.append(p);
+  const n = stepsList.children.length;
+  if (n) {
+    const toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'steps-toggle';
+    toggle.textContent = n + (n === 1 ? ' step' : ' steps');
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.addEventListener('click', () => {
+      const open = stepsList.hidden === false;
+      stepsList.hidden = open;
+      toggle.setAttribute('aria-expanded', String(!open));
+    });
+    stepsList.hidden = true;
+    stepsWrap.hidden = false;
+    stepsWrap.prepend(toggle);
+  }
+  for (const entry of data.remembered || []) {
+    const chip = document.createElement('span'); chip.className = 'remember-chip';
+    const txt = document.createElement('span'); txt.textContent = 'Remembered: ' + plainMemory(entry);
+    const undoBtn = document.createElement('button'); undoBtn.type = 'button'; undoBtn.textContent = 'Undo';
+    undoBtn.setAttribute('aria-label', 'Undo remembering ' + plainMemory(entry));
+    undoBtn.addEventListener('click', () => { undoMemory(); chip.remove(); renderTastePanel(); });
+    chip.append(txt, undoBtn); bubble.append(chip);
+  }
+  const ids = (data.titleIds || []).filter(id => ALL_BY_ID[id]);
+  if (ids.length) {
+    const row = document.createElement('div'); row.className = 'chat-chips';
+    for (const id of ids) {
+      const chipBtn = document.createElement('button'); chipBtn.type = 'button'; chipBtn.className = 'chip chat-chip';
+      chipBtn.textContent = ALL_BY_ID[id].title;
+      chipBtn.addEventListener('mouseenter', () => { if (sceneAPI && sceneAPI.highlight) sceneAPI.highlight(id); });
+      chipBtn.addEventListener('mouseleave', () => { if (sceneAPI && sceneAPI.highlight) sceneAPI.highlight(null); });
+      chipBtn.addEventListener('focus', () => { if (sceneAPI && sceneAPI.highlight) sceneAPI.highlight(id); });
+      chipBtn.addEventListener('blur', () => { if (sceneAPI && sceneAPI.highlight) sceneAPI.highlight(null); });
+      chipBtn.addEventListener('click', () => dispatchAction({ name: 'openTitle', args: { id } }));
+      row.append(chipBtn);
+    }
+    bubble.append(row);
+  }
+  if (data.suggestions && data.suggestions.length) {
+    const row = document.createElement('div'); row.className = 'chat-suggestions';
+    for (const s of data.suggestions) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'suggest-btn'; b.textContent = s;
+      b.addEventListener('click', () => sendChat(s));
+      row.append(b);
+    }
+    bubble.append(row);
+  }
+  scrollChat();
+}
+async function sendChat(raw) {
+  const text = String(raw || '').trim();
+  if (!text || chatWorking) return;
+  openChatPanel();
+  appendUserBubble(text);
+  chatHistory.push({ role: 'user', text });
+  const stopObj = { stopped: false };
+  chatAbort = stopObj;
+  const handle = createWorkingBubble(stopObj);
+  chatWorking = true;
+  chatPulse();
+  const stateSnap = { view: state.view, openTitleId: state.selected, lastTitleId, lastResultIds: lastResultIds.slice(),
+    reactions: { ...state.reactions }, memory: tasteEntries.map(e => ({ ...e })),
+    personName: personStack.length ? personStack[personStack.length - 1].name : null };
+  const remembered = [];
+  let finalMsg = null;
+  try {
+    const gen = askMovify({ message: text, history: chatHistory.slice(), state: stateSnap, tasteReactions: tasteEntries.map(e => ({ ...e })) });
+    for await (const ev of gen) {
+      if (stopObj.stopped) break;
+      if (!ev) continue;
+      if (ev.type === 'step') { appendStep(handle, ev.label); chatPulse(); }
+      else if (ev.type === 'action') {
+        let r = null;
+        try { r = await dispatchAction(ev); } catch (_) { r = null; }
+        if (ev.name === 'showTitles' && ev.args && Array.isArray(ev.args.ids)) lastResultIds = ev.args.ids.slice();
+        if (ev.name === 'remember' && r && r.entry) remembered.push(r.entry);
+      } else if (ev.type === 'message') finalMsg = ev;
+    }
+  } catch (_) {
+    finalMsg = { text: "Something went wrong matching that — try a mood or a title you loved.", titleIds: [], suggestions: ['Start over'] };
+  }
+  chatWorking = false; chatAbort = null;
+  if (stopObj.stopped) {
+    finalizeBubble(handle, { text: "Stopped — ask me again when you're ready.", titleIds: [], suggestions: [], remembered: [] });
+    chatHistory.push({ role: 'assistant', text: 'Stopped.' });
+    return;
+  }
+  if (!finalMsg) finalMsg = { text: "I couldn't match that to the sample titles.", titleIds: [], suggestions: ['Start over'] };
+  finalizeBubble(handle, { text: finalMsg.text, titleIds: finalMsg.titleIds || [], suggestions: finalMsg.suggestions || [], remembered });
+  chatHistory.push({ role: 'assistant', text: finalMsg.text });
+  if (finalMsg.titleIds && finalMsg.titleIds.length) lastResultIds = finalMsg.titleIds.slice();
+  if (/what do you know about me|what have you learned/.test(text.toLowerCase())) openTastePanel();
+  scrollChat();
+}
+function newChat() {
+  if (chatAbort) chatAbort.stopped = true;
+  $('chatLog').replaceChildren();
+  chatHistory = []; lastResultIds = []; lastTitleId = state.selected || null;
+  openChatPanel();
+  appendAssistantText("New chat started — your taste memory is kept. Tell me a mood, or a title you loved.");
+}
+function renderTastePanel() {
+  const list = $('tasteList'); list.replaceChildren();
+  if (!tasteEntries.length) {
+    const p = document.createElement('p'); p.className = 'chat-foot-note';
+    p.textContent = "Nothing saved yet — tell me things like \u201CI hate gore\u201D, or press Love it on a title.";
+    list.append(p); return;
+  }
+  for (const entry of tasteEntries.slice()) {
+    const row = document.createElement('div'); row.className = 'taste-entry';
+    const what = document.createElement('span'); what.className = 'taste-what';
+    what.textContent = plainMemorySentence(entry);
+    if (entry.quote) { const q = document.createElement('span'); q.className = 'taste-quote'; q.textContent = '\u201C' + entry.quote + '\u201D'; what.append(q); }
+    const del = document.createElement('button'); del.type = 'button'; del.className = 'taste-delete'; del.textContent = '×';
+    del.setAttribute('aria-label', 'Forget: ' + plainMemory(entry));
+    del.addEventListener('click', () => { removeTaste(entry.id, true); renderTastePanel(); });
+    row.append(what, del); list.append(row);
+  }
+}
+function openTastePanel() {
+  renderTastePanel();
+  const btn = $('forgetAllBtn'); btn.textContent = 'Forget everything'; btn.classList.remove('confirm'); btn.dataset.armed = '';
+  $('tastePanel').hidden = false;
+}
 function openDetail(id) {
-  const item = BY_ID[id];
+  const item = ALL_BY_ID[id];
   if (!item) return;
   state.selected = id;
+  lastTitleId = id;
+  const isExtra = !!EXTRA_BY_ID[id];
   setMood(item.mood || 'daylight');
   $('detailMood').textContent = 'Mood: ' + MOODS[item.mood || 'daylight'].label;
   $('detailEyebrow').textContent = item.type;
   $('detailTitle').textContent = item.title;
-  $('detailMeta').textContent = item.year + (item.ignored ? ' · ' + item.ignored + '% ignored' : '');
-  $('detailWhy').textContent = item.why;
-  $('detailLove').textContent = item.love;
+  $('detailMeta').textContent = isExtra ? String(item.year) : item.year + (item.ignored ? ' · ' + item.ignored + '% ignored' : '');
+  $('detailWhy').textContent = isExtra ? '' : item.why;
+  $('detailLove').textContent = isExtra ? '' : item.love;
+  $('detailWhySection').style.display = isExtra ? 'none' : '';
+  $('detailRatingsSection').style.display = isExtra ? 'none' : '';
+  $('detailWatchSection').style.display = isExtra ? 'none' : '';
+  $('detailLoveSection').style.display = isExtra ? 'none' : '';
+  $('detailMoodWrap').style.display = isExtra ? 'none' : '';
+  $('detailExtraNote').hidden = !isExtra;
   const ratings = $('detailRatings'); ratings.replaceChildren();
-  for (const [name, val] of Object.entries(item.ratings)) {
+  if (!isExtra) for (const [name, val] of Object.entries(item.ratings)) {
     const box = document.createElement('div'); box.className = 'rating';
     const row = document.createElement('div'); row.className = 'rating-row';
     const label = document.createElement('span'); label.textContent = name;
@@ -674,12 +1586,19 @@ function openDetail(id) {
   }
   const castRow = $('detailCast'); castRow.replaceChildren(); castRow.scrollLeft = 0;
   const scrollEl = $('detailScroll'); if (scrollEl) scrollEl.scrollTop = 0;
-  for (const [name, role, photo] of (CAST_BY_ID[item.id] || [])) {
+  const people = isExtra
+    ? Object.entries(item.credits).map(([name, role]) => ({ name, role }))
+    : (CAST_BY_ID[item.id] || []).map(([name, role, photo]) => ({ name, role, photo }));
+  for (const { name, role, photo } of people) {
     const isLead = role !== 'Cast';
-    const person = document.createElement('div');
+    const person = document.createElement('button');
+    person.type = 'button';
     person.className = 'cast-person' + (isLead ? ' is-lead' : '');
     person.title = name;
-    const portrait = document.createElement('div');
+    person.setAttribute('aria-label', (isLead ? 'Show movies by ' : 'Show movies with ') + name);
+    person.addEventListener('click', () => openPersonView(name, role));
+    person.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') { e.preventDefault(); openPersonView(name, role); } });
+    const portrait = document.createElement('span');
     portrait.className = 'portrait' + (isLead ? ' is-lead' : '');
     portrait.setAttribute('aria-hidden', 'true');
     const initials = document.createElement('span');
@@ -691,14 +1610,14 @@ function openDetail(id) {
       img.addEventListener('error', () => img.remove());
       portrait.append(img);
     }
-    const nm = document.createElement('div'); nm.className = 'cast-name'; nm.textContent = name;
-    const rl = document.createElement('div'); rl.className = 'cast-role'; rl.textContent = role;
+    const nm = document.createElement('span'); nm.className = 'cast-name'; nm.textContent = name;
+    const rl = document.createElement('span'); rl.className = 'cast-role'; rl.textContent = role;
     person.append(portrait, nm, rl);
     castRow.append(person);
   }
   requestAnimationFrame(updateCastFade);
   const watch = $('detailWatch'); watch.replaceChildren();
-  for (const w of item.watch) { const chip = document.createElement('span'); chip.className = 'chip'; chip.textContent = w; watch.append(chip); }
+  if (!isExtra) for (const w of item.watch) { const chip = document.createElement('span'); chip.className = 'chip'; chip.textContent = w; watch.append(chip); }
   detailEl.classList.add('open'); detailEl.setAttribute('aria-hidden', 'false');
   document.body.classList.add('detail-open');
   syncReactionsUI();
@@ -716,6 +1635,7 @@ function closeDetail() {
   if (sceneAPI) sceneAPI.clearSelection();
 }
 function setView(view) {
+  if (personStack.length) leavePersonCleanly();
   if (state.view === view) return;
   state.view = view; state.picks = []; setStatus(''); closeDetail(); setMood('daylight');
   $('btnGalaxy').setAttribute('aria-pressed', String(view === 'galaxy'));
@@ -749,6 +1669,7 @@ function scriptedPicks(query) {
 function submitQuery(raw) {
   const text = raw.trim();
   if (!text) return;
+  if (personStack.length) leavePersonCleanly();
   if (state.view !== 'galaxy') {
     state.view = 'galaxy';
     $('btnGalaxy').setAttribute('aria-pressed', 'true');
@@ -773,6 +1694,7 @@ function submitQuery(raw) {
   if (fallbackEl.classList.contains('show')) renderFallback();
 }
 function resetPicks() {
+  if (personStack.length) leavePersonCleanly();
   state.picks = []; setStatus(''); setMood('daylight');
   if (sceneAPI) sceneAPI.applyPicks([]);
   if (fallbackEl.classList.contains('show')) renderFallback();
@@ -950,7 +1872,7 @@ function paintPoster(ctx, item) {
 }
 function renderFallback() {
   fallbackGrid.replaceChildren();
-  const list = state.view === 'vault' ? UNDERRATED : DATA;
+  const list = personStack.length ? personFilmography(personStack[personStack.length - 1].name) : (state.view === 'vault' ? UNDERRATED : DATA);
   for (const item of list) {
     const card = document.createElement('button');
     card.type = 'button'; card.className = 'flat-card';
@@ -983,13 +1905,31 @@ for (const item of DATA) {
   b.addEventListener('click', () => openDetail(item.id));
   srList.append(b);
 }
-$('btnGalaxy').addEventListener('click', () => { if (state.view !== 'galaxy') setView('galaxy'); else resetPicks(); });
-$('btnVault').addEventListener('click', () => setView('vault'));
+$('btnGalaxy').addEventListener('click', () => { const hadPerson = personStack.length > 0; if (hadPerson) leavePersonCleanly(); if (state.view !== 'galaxy') setView('galaxy'); else if (!hadPerson) resetPicks(); });
+$('btnVault').addEventListener('click', () => { if (personStack.length) leavePersonCleanly(); if (state.view !== 'vault') setView('vault'); });
 $('logo').addEventListener('click', () => { setView('galaxy'); resetPicks(); closeDetail(); });
 $('resetBtn').addEventListener('click', resetPicks);
 $('closeDetail').addEventListener('click', closeDetail);
 $('undoBtn').addEventListener('click', undoReaction);
-$('promptForm').addEventListener('submit', e => { e.preventDefault(); submitQuery($('query').value); });
+$('personBackBtn').addEventListener('click', () => { if (state.selected) closeDetail(); else exitPersonView(); });
+$('newChatBtn').addEventListener('click', newChat);
+$('chatToggleBtn').addEventListener('click', () => {
+  const panel = $('chatPanel'), open = panel.classList.toggle('open');
+  $('chatToggleBtn').textContent = open ? 'Collapse' : 'Expand';
+  $('chatToggleBtn').setAttribute('aria-expanded', String(open));
+  if (open) scrollChat();
+});
+$('query').addEventListener('focus', () => { if (chatHistory.length) openChatPanel(); });
+$('tasteBtn').addEventListener('click', openTastePanel);
+$('tasteCloseBtn').addEventListener('click', () => { $('tastePanel').hidden = true; });
+$('forgetAllBtn').addEventListener('click', e => {
+  const btn = e.currentTarget;
+  if (!btn.dataset.armed) { btn.dataset.armed = '1'; btn.classList.add('confirm'); btn.textContent = 'Tap again to forget everything'; return; }
+  snapshotTaste(); tasteEntries = []; saveTaste();
+  btn.dataset.armed = ''; btn.classList.remove('confirm'); btn.textContent = 'Forget everything';
+  renderTastePanel();
+});
+$('promptForm').addEventListener('submit', e => { e.preventDefault(); const q = $('query'); const v = q.value; q.value = ''; sendChat(v); });
 for (const b of detailEl.querySelectorAll('.action-btn')) b.addEventListener('click', () => applyReaction(b.dataset.kind));
 {
   const castRow = $('detailCast');
@@ -1003,7 +1943,7 @@ for (const b of detailEl.querySelectorAll('.action-btn')) b.addEventListener('cl
   if (window.ResizeObserver) new ResizeObserver(updateCastFade).observe(castRow);
 }
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { closeDetail(); $('query').blur(); }
+  if (e.key === 'Escape') { if (state.selected) closeDetail(); else if (personStack.length) exitPersonView(); else if ($('chatPanel').classList.contains('open')) { $('chatPanel').classList.remove('open'); $('chatToggleBtn').textContent = 'Expand'; $('chatToggleBtn').setAttribute('aria-expanded', 'false'); } $('query').blur(); }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && state.history.length) { e.preventDefault(); undoReaction(); }
 });
 
@@ -1259,7 +2199,8 @@ async function initScene() {
       bobPhase: seeded(i*43+8)*6.283, bobSpeed:.32+seeded(i*41+6)*.35,
       targetPos: new THREE.Vector3(), introStart: new THREE.Vector3(0,.55,0),
       targetYaw:0, targetOpacity:1, targetScale:1, haze:0,
-      op:1, hover:0, scale:1, vaultT:0, vaultCol:0, vaultRow:0, vaultLocalPos:null
+      op:1, hover:0, scale:1, vaultT:0, vaultCol:0, vaultRow:0, vaultLocalPos:null,
+      isExtra:false, personPos:new THREE.Vector3()
     };
     cards.push(card); cardById[item.id] = card; activeMeshes.push(mesh);
   }
@@ -1294,6 +2235,8 @@ async function initScene() {
   let velRot = 0, velPitch = 0, velDist = 0;
   let gestureStartTargetDist = 0;
   let panelFocus = false; // true = camera flown to the selected card; first spin/zoom releases it
+  let personMode = null; // {name, ids:Set} while a person view is showing; null = Galaxy/vault as usual
+  let highlightId = null; // poster highlighted from a chat chip hover/focus
   let gemMix = 0; // 0 = mood blob colours, 1 = vault gem (gold/pearl), eased on view switch
   let baseDist = 19.5, distMin = 15.5, distMax = 27, compY = .55, posterScaleBase = 1;
   let spread = 1, mobile = false, panelShiftX = 0, panelShiftY = 0;
@@ -1346,7 +2289,26 @@ async function initScene() {
   function computeTargets(){
     const isVault = state.view === 'vault';
     for (let i=0;i<cards.length;i++){
-      const c = cards[i], r = state.reactions[c.item.id], p = pickIndex[i];
+      const c = cards[i];
+      if (personMode || c.isExtra) {
+        // Person view: the person's titles ride the same revolving sphere (shared
+        // globeQuat/squash/yaw as Galaxy), evenly spaced on an equator ring via
+        // personPos; everything else fades out. Extra cards never show outside it.
+        const bob0 = Math.sin(elapsed*c.bobSpeed+c.bobPhase)*.045;
+        const inPerson = !!(personMode && personMode.ids.has(c.item.id));
+        scratch.copy(inPerson ? c.personPos : c.localPos).multiplyScalar(spread).applyQuaternion(globeQuat);
+        scratch2.copy(scratch);
+        const len0 = Math.max(.001, scratch2.length());
+        c.targetPos.set(scratch.x, compY + scratch.y * .55 + bob0, scratch.z);
+        let op0 = inPerson ? 1 - ((1 - scratch2.z / len0) / 2) * .36 : 0;
+        let haze0 = inPerson ? (1 - scratch2.z / len0) / 2 : 1;
+        let scale0 = 1;
+        if (inPerson && state.selected === c.item.id) { op0 = 1; haze0 = 0; scale0 = 1.06; }
+        c.targetYaw = Math.atan2(scratch2.x, scratch2.z) * .30;
+        c.targetOpacity = Math.max(0, Math.min(1, op0)); c.targetScale = scale0; c.haze = haze0;
+        continue;
+      }
+      const r = state.reactions[c.item.id], p = c.index < pickIndex.length ? pickIndex[c.index] : -1;
       let op = 1, scaleMult = 1, yaw = 0, haze = 0;
       const bob = Math.sin(elapsed*c.bobSpeed+c.bobPhase)*.045;
       // Globe: rotate the poster's sphere-local position by (yaw, pitch), then
@@ -1395,14 +2357,59 @@ async function initScene() {
     for (let i=0;i<pickCount;i++){ const c=cardById[state.picks[i]]; if(c)pickIndex[c.index]=i; }
     computeTargets(); rebuildActiveMeshes();
     for (const b of badges.values()) b.style.display='none';
-    if (state.view==='vault') for (const b of badges.values()) b.style.display='flex';
+    if (state.view==='vault' && !personMode) for (const b of badges.values()) b.style.display='flex';
     updateBlobReaction();
   }
   function rebuildActiveMeshes(){
     activeMeshes.length=0;
     for (let i=0;i<cards.length;i++) if(cards[i].targetOpacity>.02) activeMeshes.push(cards[i].mesh);
   }
+  function ensureCard(item) {
+    let c = cardById[item.id];
+    if (c) return c;
+    const cnv = document.createElement('canvas'); cnv.width = 512; cnv.height = 768;
+    const ctx = cnv.getContext('2d'); paintPoster(ctx, item);
+    const tex = new THREE.CanvasTexture(cnv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAniso; tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
+    const material = new THREE.MeshBasicMaterial({ map:tex, transparent:true, alphaTest:.45, depthWrite:true, side:THREE.FrontSide });
+    const mesh = new THREE.Mesh(cardGeo, material);
+    mesh.userData.id = item.id; mesh.position.set(0,.55,0);
+    const shadow = new THREE.Mesh(shadowGeo, new THREE.MeshBasicMaterial({ map:shadowTex, transparent:true, depthWrite:false, opacity:.55 }));
+    shadow.position.set(.12,-.16,-.12);
+    mesh.add(shadow);
+    sceneRoot.add(mesh);
+    const seq = cards.length;
+    const lat = [32, 0, -32][seq % 3] * Math.PI / 180, lon = seq * (Math.PI / 4);
+    const localPos = new THREE.Vector3(9.6 * Math.cos(lat) * Math.sin(lon), 9.6 * Math.sin(lat), 9.6 * Math.cos(lat) * Math.cos(lon));
+    c = { index:item.index, item, canvas:cnv, ctx, tex, mesh, material, shadow,
+      row:0, slot:0, lat, lon, localPos,
+      bobPhase: seeded(item.index*43+8)*6.283, bobSpeed:.32+seeded(item.index*41+6)*.35,
+      targetPos: new THREE.Vector3(), introStart: new THREE.Vector3(0,.55,0),
+      targetYaw:0, targetOpacity:0, targetScale:1, haze:0,
+      op:0, hover:0, scale:1, vaultT:0, vaultCol:0, vaultRow:0, vaultLocalPos:null,
+      isExtra:true, personPos: new THREE.Vector3().copy(localPos) };
+    cards.push(c); cardById[item.id] = c;
+    return c;
+  }
   sceneAPI = {
+    enterPerson(name, ids){
+      personMode = { name, ids: new Set(ids) };
+      const n = ids.length, offset = n === 1 ? 0 : Math.PI / 8;
+      ids.forEach((id, i) => {
+        const c = ensureCard(ALL_BY_ID[id]);
+        const lon = offset + i * (Math.PI * 2 / n);
+        c.personPos.set(9.6 * Math.sin(lon), 0, 9.6 * Math.cos(lon));
+      });
+      if (name === 'Chat picks' && n) {
+        // Bring the first result to the front of the sphere (shortest turn).
+        const delta = Math.atan2(Math.sin(-offset - targetRingRot), Math.cos(-offset - targetRingRot));
+        targetRingRot += delta; velRot = 0;
+      }
+      panelFocus = false;
+      syncSceneState();
+    },
+    exitPerson(){ personMode = null; syncSceneState(); },
     select(){
       panelFocus = true;
       // Turn the globe the short way so the opened poster faces the camera unobstructed.
@@ -1412,8 +2419,10 @@ async function initScene() {
       targetGlobePitch = 0; velRot = 0; velPitch = 0;
     },
     clearSelection(){ panelFocus = false; lastInputAt = performance.now(); },
-    setView(){ syncSceneState(); },
-    applyPicks(){ splash=1; syncSceneState(); },
+    setView(){ personMode = null; syncSceneState(); },
+    applyPicks(){ personMode = null; splash=1; syncSceneState(); },
+    pulse(){ splash = 1; },
+    highlight(id){ highlightId = id || null; },
     syncReactions(){ updateBlobReaction(); syncSceneState(); }
   };
   syncSceneState();
@@ -1633,6 +2642,15 @@ async function initScene() {
       // view centred in the free area - left of the panel (desktop) / above the sheet (mobile).
       if(mobile){ desiredLook.y -= 5.2; camDist = viewDist * 1.05; }
       else { desiredLook.x += 4.4 * (baseDist/23); camDist = viewDist * 1.12; }
+      const chatEl0 = $('chatPanel');
+      if(chatEl0 && chatEl0.classList.contains('open')){ desiredLook.y -= 1.8; camDist *= 1.12; }
+    } else {
+      const chatEl1 = $('chatPanel');
+      if(chatEl1 && chatEl1.classList.contains('open')){
+        // Chat panel open along the bottom: keep the front posters in the free area above it.
+        if(mobile){ desiredLook.y -= 4.6; camDist = viewDist * 1.22; }
+        else { desiredLook.y -= 2.4; camDist = viewDist * 1.25; }
+      }
     }
     desiredCam.copy(desiredLook).addScaledVector(camDirVec, camDist);
     const kCam=1-Math.exp(-(reduced.matches?18:7.5)*realDt);
@@ -1659,7 +2677,7 @@ async function initScene() {
     sky.material.uniforms.uSun.value.setRGB(moodCur.sun[0], moodCur.sun[1], moodCur.sun[2]);
     sky.material.uniforms.uSunI.value = moodCur.sunI;
     halo.material.color.setRGB(moodCur.haze[0], moodCur.haze[1], moodCur.haze[2]);
-    gemMix += (((state.view === 'vault') ? 1 : 0) - gemMix) * (1 - Math.exp(-3 * realDt));
+    gemMix += (((state.view === 'vault' && !personMode) ? 1 : 0) - gemMix) * (1 - Math.exp(-3 * realDt));
     if (gemMix > 0.001) {
       blobUniforms.uBlue.value.lerp(gemA, gemMix);
       blobUniforms.uPink.value.lerp(gemB, gemMix);
@@ -1694,7 +2712,7 @@ async function initScene() {
         c.mesh.position.lerp(c.targetPos, kPos);
       }
       c.op += (c.targetOpacity - c.op) * kVis;
-      const isHovered = hoveredId===c.item.id && c.targetOpacity>.16;
+      const isHovered = (hoveredId===c.item.id || highlightId===c.item.id) && c.targetOpacity>.16;
       c.hover += ((isHovered?1:0) - c.hover) * kHover;
       const ts = posterScaleBase * c.targetScale * (.35 + .65 * introEase) * (1 + c.hover * .08);
       c.scale += (ts - c.scale) * kHover;
@@ -1720,7 +2738,7 @@ async function initScene() {
       if(!dragging&&pointerInside){ scene.updateMatrixWorld(); hoveredId=pickAt(); stage.classList.toggle('pointing',!!hoveredId); }
       else { hoveredId=null; stage.classList.remove('pointing'); }
     }
-    if(isVault&&!selectedId){
+    if(isVault&&!selectedId&&!personMode){
       scratch2.set(0, compY, 0).project(camera);
       const bcx=(scratch2.x*.5+.5)*window.innerWidth, bcy=(-scratch2.y*.5+.5)*window.innerHeight;
       const tanHalf = Math.tan(camera.fov * Math.PI / 360);
