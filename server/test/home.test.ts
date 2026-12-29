@@ -4,11 +4,14 @@ import { loadConfig } from '../src/config.ts';
 import { openDatabase } from '../src/db.ts';
 import { createApp } from '../src/index.ts';
 import {
+  MAX_RESOLVED_TITLE_REFS,
   buildHomeFeed,
   ignoredForVotes,
   isChildrensAnimatedTitle,
   isChildrensFranchiseTitle,
   moodFor,
+  parsePreferences,
+  resolveTitleTasteWeights,
   tasteLikesKidsAnimation,
 } from '../src/home.ts';
 import { createMemory } from '../src/memory.ts';
@@ -399,5 +402,338 @@ describe("children's franchises in the home feed", () => {
     const titles = [...feed.galaxy, ...feed.vault].map((t) => t.title);
     assert.ok(titles.some((t) => /pokémon/i.test(t)), 'Pokémon allowed for this taste');
     assert.ok(titles.includes('Rainbow Pup Academy'), 'kids-genre animated show allowed');
+  });
+});
+
+describe('loved titles feed home recommendations by real attributes', () => {
+  const entry = (value: string, kind: TasteEntry['kind'], titleRef?: string): TasteEntry =>
+    ({
+      id: `e-${kind}-${value}`,
+      kind,
+      value,
+      ...(titleRef ? { titleRef } : {}),
+      strength: 'always',
+      source: 'said',
+      quote: value,
+      createdAt: 0,
+    }) as TasteEntry;
+
+  const LOVED_DETAILS: Record<string, { genreIds: number[]; language: string }> = {
+    'movie:496243': { genreIds: [18, 53, 35], language: 'ko' }, // Parasite: Drama, Thriller, Comedy
+    'tv:95396': { genreIds: [18, 9648, 10765], language: 'en' }, // Severance: Drama, Mystery, Sci-Fi & Fantasy
+    'movie:155': { genreIds: [28, 80, 18, 9648], language: 'en' }, // The Dark Knight: Action, Crime, Drama, Mystery
+    'movie:372058': { genreIds: [16, 18, 14, 10749], language: 'ja' }, // Your Name: Animation, Drama, Fantasy, Romance
+  };
+  const lovedEntries: TasteEntry[] = [
+    entry('Parasite', 'loved', 'movie:496243'),
+    entry('Severance', 'loved', 'tv:95396'),
+    entry('The Dark Knight', 'loved', 'movie:155'),
+    entry('Your Name', 'loved', 'movie:372058'),
+  ];
+  const resolver = async (type: string, id: number) => {
+    const found = LOVED_DETAILS[`${type}:${id}`];
+    if (!found) throw new Error(`no details for ${type}:${id}`);
+    return { genreIds: found.genreIds, language: found.language };
+  };
+
+  it('never keyword-matches title entries on their names', async () => {
+    const fromTitle = parsePreferences([entry('The Dark Knight', 'loved', 'movie:155')]);
+    assert.equal(fromTitle.moods.size, 0, 'title words are not a mood');
+    assert.equal(fromTitle.genreIds.size, 0);
+    assert.equal(fromTitle.languages.size, 0);
+
+    const fromSpeech = parsePreferences([
+      entry('dark thrillers', 'like'),
+      entry('Korean slow-burn', 'like'),
+    ]);
+    assert.ok(fromSpeech.moods.has('dark'));
+    assert.ok(fromSpeech.genreIds.has(53));
+    assert.ok(fromSpeech.languages.has('ko'));
+
+    // A candidate title containing "Dark" gains nothing from its name.
+    const weights = await resolveTitleTasteWeights(
+      [entry('Dark Waters', 'loved', 'movie:999')],
+      async () => ({ genreIds: [18], language: 'en' }),
+    );
+    assert.equal(weights.genreWeights.get(18), 1);
+    assert.equal(weights.moodWeights.get('daylight'), 1);
+    assert.equal(weights.moodWeights.get('dark') ?? 0, 0);
+
+    // not_for_me: smaller negative genre weight, never language.
+    const negative = await resolveTitleTasteWeights(
+      [entry('Some Film', 'not_for_me', 'movie:998')],
+      async () => ({ genreIds: [53, 18], language: 'ko' }),
+    );
+    assert.equal(negative.genreWeights.get(53), -0.5);
+    assert.equal(negative.languageWeights.size, 0);
+  });
+
+  function makePool() {
+    const langs = ['hi', 'en', 'ko', 'ja', 'fr', 'de', 'es', 'it'];
+    const base = (over: Partial<TitleCard> & Pick<TitleCard, 'id' | 'type' | 'title'>): TitleCard => ({
+      year: '2020',
+      overview: 'Overview.',
+      posterUrl: '/poster.jpg',
+      backdropUrl: null,
+      rating: 8.0,
+      votes: 5000,
+      language: 'en',
+      genreIds: [18],
+      ...over,
+    });
+    const galaxyPool: TitleCard[] = [];
+    langs.forEach((lang, langIdx) => {
+      const movieGenres: number[][] = [[53, 18], [80, 18], [35, 18], [37]];
+      const tvGenres: number[][] = [[10765, 9648, 18], [80, 9648], [18], [37]];
+      movieGenres.forEach((genreIds, i) => {
+        galaxyPool.push(
+          base({
+            id: 100000 + langIdx * 1000 + i * 17 + 1,
+            type: 'movie',
+            title: i === 0 ? `Dark Harbor ${lang}` : `${lang} movie ${i}`,
+            language: lang,
+            genreIds,
+          }),
+        );
+      });
+      tvGenres.forEach((genreIds, i) => {
+        galaxyPool.push(
+          base({
+            id: 100000 + langIdx * 1000 + 500 + i * 17 + 1,
+            type: 'tv',
+            title: `${lang} series ${i}`,
+            language: lang,
+            genreIds,
+          }),
+        );
+      });
+    });
+    // The beloved titles themselves are in the discover pool.
+    galaxyPool.push(
+      base({ id: 496243, type: 'movie', title: 'Parasite', language: 'ko', genreIds: [18, 53, 35], rating: 8.5 }),
+      base({ id: 95396, type: 'tv', title: 'Severance', language: 'en', genreIds: [18, 9648, 10765], rating: 8.7 }),
+      base({ id: 155, type: 'movie', title: 'The Dark Knight', language: 'en', genreIds: [28, 80, 18, 9648], rating: 9.0 }),
+      base({ id: 372058, type: 'movie', title: 'Your Name', language: 'ja', genreIds: [16, 18, 14, 10749], rating: 8.4 }),
+      base({ id: 777, type: 'movie', title: 'Seen Film', language: 'en', genreIds: [18] }),
+    );
+    const vaultPool: TitleCard[] = [];
+    langs.forEach((lang, langIdx) => {
+      vaultPool.push(
+        base({ id: 200000 + langIdx * 1000 + 1, type: 'movie', title: `${lang} vault movie`, language: lang, genreIds: [18, 53], votes: 800, rating: 7.6, year: '2001' }),
+        base({ id: 200000 + langIdx * 1000 + 501, type: 'tv', title: `${lang} vault series`, language: lang, genreIds: [18], votes: 800, rating: 7.6, year: '2001' }),
+      );
+    });
+    const discover = async (params: { type: string; originalLanguage?: string; maxVotes?: number }) => {
+      const pool = params.maxVotes !== undefined ? vaultPool : galaxyPool;
+      return pool.filter(
+        (c) => c.type === params.type && c.language === (params.originalLanguage ?? c.language),
+      );
+    };
+    return { discover, galaxyPool };
+  }
+
+  function moodCounts(feed: { galaxy: HomeTitle[] }): Record<string, number> {
+    const counts: Record<string, number> = {};
+    for (const t of feed.galaxy) counts[t.mood] = (counts[t.mood] ?? 0) + 1;
+    return counts;
+  }
+
+  it('caps moods/languages, excludes the loved titles, and keeps discovery picks', async () => {
+    const { discover } = makePool();
+    const entries = [...lovedEntries, entry('Seen Film', 'seen', 'movie:777')];
+    const feed = await buildHomeFeed({
+      discover,
+      getTitleDetails: resolver,
+      entries,
+      excludedRefs: new Set(),
+      excludedNames: new Set(),
+    });
+    const all = [...feed.galaxy, ...feed.vault];
+    for (const id of [496243, 95396, 155, 372058, 777]) {
+      assert.ok(all.every((t) => t.id !== id), `title ${id} excluded`);
+    }
+    assert.equal(feed.galaxy.length, 24);
+    const moods = moodCounts(feed);
+    for (const [mood, count] of Object.entries(moods)) {
+      assert.ok(count <= 9, `mood ${mood} at most 40% of 24 (got ${count})`);
+    }
+    const langCounts: Record<string, number> = {};
+    for (const t of feed.galaxy) langCounts[t.language ?? '?'] = (langCounts[t.language ?? '?'] ?? 0) + 1;
+    for (const [lang, count] of Object.entries(langCounts)) {
+      assert.ok(count <= 8, `language ${lang} at most about 35% of 24 (got ${count})`);
+    }
+    // Discovery reserve: at least ~20% of the galaxy matches none of the
+    // learned taste (not a loved language, genre, or mood).
+    const lovedGenres = new Set([18, 53, 35, 9648, 10765, 28, 80, 16, 14, 10749]);
+    const discovery = feed.galaxy.filter(
+      (t) =>
+        !['ko', 'en', 'ja'].includes(t.language ?? '') &&
+        !t.genreIds.some((g) => lovedGenres.has(g)) &&
+        !['dark', 'mind', 'dreamy'].includes(t.mood),
+    );
+    assert.ok(discovery.length >= 5, `at least 5 discovery picks (got ${discovery.length})`);
+    assert.equal(feed.personalised, true);
+  });
+
+  it('Korean and thriller presence rise after loving Parasite', async () => {
+    const { discover } = makePool();
+    const before = await buildHomeFeed({
+      discover,
+      getTitleDetails: resolver,
+      entries: [],
+      excludedRefs: new Set(),
+      excludedNames: new Set(),
+    });
+    const after = await buildHomeFeed({
+      discover,
+      getTitleDetails: resolver,
+      entries: [entry('Parasite', 'loved', 'movie:496243')],
+      excludedRefs: new Set(),
+      excludedNames: new Set(),
+    });
+    const koBefore = before.galaxy.filter((t) => t.language === 'ko').length;
+    const koAfter = after.galaxy.filter((t) => t.language === 'ko').length;
+    const thrBefore = before.galaxy.filter((t) => t.genreIds.includes(53)).length;
+    const thrAfter = after.galaxy.filter((t) => t.genreIds.includes(53)).length;
+    assert.ok(koAfter > koBefore, `Korean picks rose (${koBefore} -> ${koAfter})`);
+    assert.ok(thrAfter >= thrBefore, `thriller picks did not fall (${thrBefore} -> ${thrAfter})`);
+    assert.ok(after.galaxy.every((t) => t.id !== 496243), 'Parasite itself excluded');
+  });
+
+  it('details failure still returns a feed with loved titles excluded', async () => {
+    const { discover } = makePool();
+    const feed = await buildHomeFeed({
+      discover,
+      getTitleDetails: async () => {
+        throw new Error('TMDB down');
+      },
+      entries: lovedEntries,
+      excludedRefs: new Set(),
+      excludedNames: new Set(),
+    });
+    assert.ok(feed.galaxy.length > 0);
+    assert.ok([...feed.galaxy, ...feed.vault].every((t) => ![496243, 95396, 155, 372058].includes(t.id)));
+    assert.equal(feed.personalised, false);
+  });
+
+  it('no taste gives personalised false and resolves nothing', async () => {
+    const { discover } = makePool();
+    let calls = 0;
+    const feed = await buildHomeFeed({
+      discover,
+      getTitleDetails: async (type: string, id: number) => {
+        calls += 1;
+        return resolver(type, id);
+      },
+      entries: [],
+      excludedRefs: new Set(),
+      excludedNames: new Set(),
+    });
+    assert.equal(feed.personalised, false);
+    assert.equal(calls, 0);
+  });
+
+  it('limits how many recent title refs are resolved', async () => {
+    const { discover } = makePool();
+    let calls = 0;
+    const entries = Array.from({ length: 15 }, (_, i) => entry(`Film ${i}`, 'loved', `movie:${9000 + i}`));
+    await buildHomeFeed({
+      discover,
+      getTitleDetails: async () => {
+        calls += 1;
+        return { genreIds: [18], language: 'en' };
+      },
+      entries,
+      excludedRefs: new Set(),
+      excludedNames: new Set(),
+    });
+    assert.equal(calls, MAX_RESOLVED_TITLE_REFS);
+  });
+
+  it('a new reaction is reflected at once while discover results stay cached', async () => {
+    const db = openDatabase(':memory:');
+    try {
+      let discoverCalls = 0;
+      const item = (id: number, title: string, lang: string, genreIds: number[]) => ({
+        id,
+        title,
+        name: title,
+        media_type: 'movie',
+        release_date: '2019-01-01',
+        first_air_date: '2019-01-01',
+        overview: 'Overview.',
+        poster_path: `/p-${id}.jpg`,
+        backdrop_path: null,
+        vote_average: 8.5,
+        vote_count: 18000,
+        original_language: lang,
+        genre_ids: genreIds,
+      });
+      const fetchImpl: typeof fetch = async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname.startsWith('/3/discover/')) {
+          discoverCalls += 1;
+          const isTv = url.pathname.endsWith('/tv');
+          return json({
+            results: isTv
+              ? [item(113, 'Orbital Series', 'en', [18, 9648])]
+              : [
+                  item(496243, 'Parasite', 'ko', [18, 53, 35]),
+                  item(111, 'Seoul Signal', 'ko', [18, 53]),
+                  item(112, 'Harbour Drama', 'en', [18]),
+                ],
+          });
+        }
+        const m = /^\/3\/(movie|tv)\/(\d+)$/.exec(url.pathname);
+        if (m) {
+          const id = Number(m[2]);
+          return json({
+            id,
+            title: id === 496243 ? 'Parasite' : `Title ${id}`,
+            name: id === 496243 ? 'Parasite' : `Title ${id}`,
+            release_date: '2019-01-01',
+            first_air_date: '2019-01-01',
+            overview: 'Overview.',
+            poster_path: `/p-${id}.jpg`,
+            vote_average: 8.5,
+            vote_count: 18000,
+            original_language: id === 496243 ? 'ko' : 'en',
+            genres: id === 496243
+              ? [{ id: 18, name: 'Drama' }, { id: 53, name: 'Thriller' }, { id: 35, name: 'Comedy' }]
+              : [{ id: 18, name: 'Drama' }],
+          });
+        }
+        return json({ status_message: 'Not found' }, 404);
+      };
+      const app = createApp({ config: loadConfig({ TMDB_API_TOKEN: 'tok' }), db, fetchImpl });
+
+      const first = (await (await app.request('http://127.0.0.1:8788/api/home')).json()) as HomeTitle[] & {
+        galaxy: HomeTitle[];
+        vault: HomeTitle[];
+      };
+      assert.ok([...first.galaxy, ...first.vault].some((t) => t.title === 'Parasite'), 'Parasite present before reaction');
+      const discoverCallsAfterFirst = discoverCalls;
+      assert.ok(discoverCallsAfterFirst > 0);
+
+      const react = await app.request('http://127.0.0.1:8788/api/reactions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'movie', id: 496243, title: 'Parasite', reaction: 'loved' }),
+      });
+      assert.equal(react.status, 201);
+
+      const second = (await (await app.request('http://127.0.0.1:8788/api/home')).json()) as {
+        galaxy: HomeTitle[];
+        vault: HomeTitle[];
+        personalised: boolean;
+      };
+      assert.ok(
+        [...second.galaxy, ...second.vault].every((t) => t.title !== 'Parasite'),
+        'Parasite excluded immediately after the reaction',
+      );
+      assert.equal(discoverCalls, discoverCallsAfterFirst, 'discover results served from cache, list recomputed');
+    } finally {
+      db.close();
+    }
   });
 });

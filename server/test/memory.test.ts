@@ -73,10 +73,11 @@ describe('memory store', () => {
       const excluded = memory.getExcludedSets();
       assert.equal(excluded.seenRefs.has('movie:496243'), true);
       assert.equal(excluded.seenRefs.has('movie:577922'), false);
-      assert.equal(excluded.seenNames.has('parasite'), true);
+      // With a titleRef, exclusion is by exact type+id only — not by name.
+      assert.equal(excluded.seenNames.has('parasite'), false);
       assert.equal(excluded.notForMeRefs.has('movie:577922'), true);
       assert.equal(excluded.notForMeRefs.has('movie:496243'), false);
-      assert.equal(excluded.notForMeNames.has('tenet'), true);
+      assert.equal(excluded.notForMeNames.has('tenet'), false);
       assert.equal(excluded.seenNames.has('slow-burn thrillers'), false);
 
       const forgot = memory.forget(a.entry!.id);
@@ -146,6 +147,48 @@ describe('memory store', () => {
         tail.map((m) => m.content),
         ['second user', 'second assistant'],
       );
+    } finally {
+      db.close();
+    }
+  });
+
+  it('seen + loved coexist for one title and exclude by ref; name-only entries exclude by name', () => {
+    const db = openDatabase(':memory:');
+    try {
+      const memory = createMemory(db);
+      memory.remember({ kind: 'loved', value: 'Parasite', titleRef: 'movie:496243' });
+      const seen = memory.remember({ kind: 'seen', value: 'Parasite', titleRef: 'movie:496243' });
+      assert.equal(seen.action, 'added', 'seen does not replace loved');
+      const kinds = memory.list().map((e) => e.kind).sort();
+      assert.deepEqual(kinds, ['loved', 'seen']);
+
+      memory.remember({ kind: 'seen', value: 'Old Film' });
+      const excluded = memory.getExcludedSets();
+      assert.ok(excluded.seenRefs.has('movie:496243'));
+      assert.ok(excluded.lovedRefs.has('movie:496243'));
+      assert.equal(excluded.seenNames.has('parasite'), false, 'ref entries do not exclude by name');
+      assert.equal(excluded.lovedNames.has('parasite'), false);
+      assert.ok(excluded.seenNames.has('old film'), 'name-only seen entry excludes by name');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('formatForPrompt includes compact loved-title attributes inside the delimited block', () => {
+    const db = openDatabase(':memory:');
+    try {
+      const memory = createMemory(db);
+      memory.remember({ kind: 'loved', value: 'Parasite', titleRef: 'movie:496243' });
+      const block = memory.formatForPrompt(
+        new Map([['movie:496243', { genres: ['Thriller', 'Drama'], language: 'ko' }]]),
+      );
+      assert.match(block, /^<saved_taste_data note=/);
+      assert.match(block, /<\/saved_taste_data>$/);
+      const inner = block.split('\n').slice(1, -1).join('\n');
+      const parsed = JSON.parse(inner) as Array<{ titleRef?: string; genres?: string[]; language?: string }>;
+      assert.equal(parsed[0]?.titleRef, 'movie:496243');
+      assert.deepEqual(parsed[0]?.genres, ['Thriller', 'Drama']);
+      assert.equal(parsed[0]?.language, 'ko');
     } finally {
       db.close();
     }

@@ -186,14 +186,43 @@ export function isChildrensAnimatedTitle(card: Pick<TitleCard, 'title' | 'genreI
 const ANIMATION_WORD_RE = /\b(animation|animated|anime|cartoons?)\b/;
 const KIDS_WORD_RE = /\b(kids?|children|childrens|child)\b/;
 
+/**
+ * An entry that refers to a specific title. Title entries must never be
+ * keyword-matched on the title name: "The Dark Knight" is not a mood, and
+ * "Parasite" says nothing until its real TMDB attributes are resolved.
+ */
+export function isTitleEntry(entry: TasteEntry): boolean {
+  return (
+    entry.kind === 'loved' ||
+    entry.kind === 'not_for_me' ||
+    entry.kind === 'seen' ||
+    Boolean(entry.titleRef?.trim())
+  );
+}
+
 export function tasteLikesKidsAnimation(entries: readonly TasteEntry[]): boolean {
   for (const entry of entries) {
-    if (entry.kind === 'avoid') continue;
-    if (entry.kind !== 'like' && entry.kind !== 'loved' && entry.kind !== 'mood') continue;
+    if (isTitleEntry(entry)) continue;
+    if (entry.kind !== 'like' && entry.kind !== 'mood') continue;
     const text = normalizeTitleText(entry.value);
     if (ANIMATION_WORD_RE.test(text) && KIDS_WORD_RE.test(text)) return true;
   }
   return false;
+}
+
+export function parseTitleRef(
+  ref: string | undefined,
+): { type: MediaType; id: number } | null {
+  if (!ref) return null;
+  const m = /^(movie|tv):(\d+)$/.exec(ref.trim());
+  if (!m) return null;
+  const id = Number(m[2]);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  return { type: m[1] as MediaType, id };
+}
+
+export function normalizeExclusionName(text: string): string {
+  return text.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 function wordIncludes(text: string, phrase: string): boolean {
@@ -201,7 +230,26 @@ function wordIncludes(text: string, phrase: string): boolean {
   return new RegExp(`\\b${escaped}\\b`).test(text);
 }
 
-function parsePreferences(entries: readonly TasteEntry[]) {
+export type KeywordPreferences = {
+  languages: Set<string>;
+  genreIds: Set<number>;
+  moods: Set<Mood>;
+  avoidedGenreIds: Set<number>;
+  likesKidsAnimation: boolean;
+  likedChildrensFranchises: Set<string>;
+  /** Resolved weights from loved/not_for_me titles (filled in buildHomeFeed). */
+  genreWeights: Map<number, number>;
+  languageWeights: Map<string, number>;
+  moodWeights: Map<Mood, number>;
+};
+
+/**
+ * Keyword parsing of what the user SAID about taste only (like / dislike /
+ * avoid / language / mood). Entries referring to a title (loved, not_for_me,
+ * seen, or any entry with a titleRef) are never keyword-matched on the title
+ * name — their real attributes are resolved from TMDB details instead.
+ */
+export function parsePreferences(entries: readonly TasteEntry[]): KeywordPreferences {
   const languages = new Set<string>();
   const genreIds = new Set<number>();
   const moods = new Set<Mood>();
@@ -211,9 +259,11 @@ function parsePreferences(entries: readonly TasteEntry[]) {
   const likedChildrensFranchises = new Set<string>();
 
   for (const entry of entries) {
+    if (isTitleEntry(entry)) continue;
     const text = entry.value.toLowerCase();
     const normalizedText = normalizeTitleText(entry.value);
-    if (entry.kind === 'avoid') {
+
+    if (entry.kind === 'avoid' || entry.kind === 'dislike') {
       if (ANIMATION_WORD_RE.test(normalizedText) && KIDS_WORD_RE.test(normalizedText)) {
         avoidsKidsAnimation = true;
       }
@@ -223,9 +273,9 @@ function parsePreferences(entries: readonly TasteEntry[]) {
       }
       continue;
     }
-    const positive = entry.kind === 'language' || entry.kind === 'like' || entry.kind === 'loved' || entry.kind === 'mood';
-    if (!positive) continue;
-    if (entry.kind === 'like' || entry.kind === 'loved' || entry.kind === 'mood') {
+    if (entry.kind !== 'like' && entry.kind !== 'language' && entry.kind !== 'mood') continue;
+
+    if (entry.kind === 'like' || entry.kind === 'mood') {
       if (ANIMATION_WORD_RE.test(normalizedText) && KIDS_WORD_RE.test(normalizedText)) {
         likesKidsAnimation = true;
       }
@@ -243,13 +293,18 @@ function parsePreferences(entries: readonly TasteEntry[]) {
         else languages.add(code);
       }
     }
-    if (entry.kind === 'like' || entry.kind === 'loved') {
+    if (entry.kind === 'like') {
       for (const [name, ids] of Object.entries(GENRE_NAMES)) {
         if (wordIncludes(text, name)) ids.forEach((id) => genreIds.add(id));
       }
+      for (const mood of ['daylight', 'dark', 'wild', 'dreamy', 'mind', 'warm'] as const) {
+        if (wordIncludes(text, mood)) moods.add(mood);
+      }
     }
-    for (const mood of ['daylight', 'dark', 'wild', 'dreamy', 'mind', 'warm'] as const) {
-      if (entry.kind === 'mood' ? wordIncludes(text, mood) : wordIncludes(text, mood)) moods.add(mood);
+    if (entry.kind === 'mood') {
+      for (const mood of ['daylight', 'dark', 'wild', 'dreamy', 'mind', 'warm'] as const) {
+        if (wordIncludes(text, mood)) moods.add(mood);
+      }
     }
   }
   return {
@@ -259,7 +314,88 @@ function parsePreferences(entries: readonly TasteEntry[]) {
     avoidedGenreIds,
     likesKidsAnimation: likesKidsAnimation && !avoidsKidsAnimation,
     likedChildrensFranchises,
+    genreWeights: new Map(),
+    languageWeights: new Map(),
+    moodWeights: new Map(),
   };
+}
+
+export type ResolvedTitleTaste = {
+  genreIds: readonly number[];
+  language: string | null;
+  genres?: readonly string[];
+};
+
+export type TitleDetailsResolver = (
+  type: MediaType,
+  id: number,
+  signal?: AbortSignal,
+) => Promise<ResolvedTitleTaste>;
+
+/** How many recent loved/not_for_me titles we resolve per home request. */
+export const MAX_RESOLVED_TITLE_REFS = 10;
+const TITLE_RESOLVE_CONCURRENCY = 3;
+const POSITIVE_GENRE_WEIGHT = 1;
+const NEGATIVE_GENRE_WEIGHT = -0.5;
+
+/**
+ * Resolve titleRef entries (recent first, capped, low concurrency) through
+ * cached TMDB details into genre/language/mood weights. Loved titles add
+ * positive genre, language and mood weight; not_for_me adds a smaller
+ * negative genre weight only (never language). Seen alone is neutral and is
+ * not resolved. A failed lookup is skipped silently.
+ */
+export async function resolveTitleTasteWeights(
+  entries: readonly TasteEntry[],
+  resolver: TitleDetailsResolver | undefined,
+  signal?: AbortSignal,
+): Promise<{ genreWeights: Map<number, number>; languageWeights: Map<string, number>; moodWeights: Map<Mood, number> }> {
+  const genreWeights = new Map<number, number>();
+  const languageWeights = new Map<string, number>();
+  const moodWeights = new Map<Mood, number>();
+  if (!resolver) return { genreWeights, languageWeights, moodWeights };
+
+  type RefWork = { ref: string; type: MediaType; id: number; negative: boolean };
+  const work: RefWork[] = [];
+  const seenRefs = new Set<string>();
+  for (const entry of entries) {
+    const positive = entry.kind === 'loved' || (entry.kind === 'like' && Boolean(entry.titleRef?.trim()));
+    const negative = entry.kind === 'not_for_me';
+    if (!positive && !negative) continue;
+    const parsed = parseTitleRef(entry.titleRef);
+    if (!parsed) continue;
+    const ref = `${parsed.type}:${parsed.id}`;
+    if (seenRefs.has(ref)) continue;
+    seenRefs.add(ref);
+    work.push({ ref, type: parsed.type, id: parsed.id, negative });
+    if (work.length >= MAX_RESOLVED_TITLE_REFS) break;
+  }
+  if (work.length === 0) return { genreWeights, languageWeights, moodWeights };
+
+  const settled = await mapWithConcurrency(work, TITLE_RESOLVE_CONCURRENCY, (item) =>
+    resolver(item.type, item.id, signal),
+  );
+  work.forEach((item, i) => {
+    const result = settled[i];
+    if (result?.status !== 'fulfilled') return;
+    const details = result.value;
+    const genreIds = (details.genreIds ?? []).filter((g) => Number.isInteger(g));
+    if (item.negative) {
+      for (const g of genreIds) {
+        genreWeights.set(g, (genreWeights.get(g) ?? 0) + NEGATIVE_GENRE_WEIGHT);
+      }
+      return;
+    }
+    for (const g of genreIds) {
+      genreWeights.set(g, (genreWeights.get(g) ?? 0) + POSITIVE_GENRE_WEIGHT);
+    }
+    if (details.language) {
+      languageWeights.set(details.language, (languageWeights.get(details.language) ?? 0) + 1);
+    }
+    const mood = moodFor(genreIds);
+    moodWeights.set(mood, (moodWeights.get(mood) ?? 0) + 1);
+  });
+  return { genreWeights, languageWeights, moodWeights };
 }
 
 function hashSeed(text: string): number {
@@ -412,6 +548,10 @@ export type BuildHomeInput = {
   entries: readonly TasteEntry[];
   excludedRefs: ReadonlySet<string>;
   excludedNames: ReadonlySet<string>;
+  /** Cached TMDB details resolver used to learn real attributes of loved titles. */
+  getTitleDetails?: TitleDetailsResolver;
+  /** Alias for getTitleDetails. */
+  titleDetails?: TitleDetailsResolver;
   signal?: AbortSignal;
   now?: Date;
 };
@@ -422,13 +562,40 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
   const cutoffYear = Number(dayKey.slice(0, 4)) - 2;
   const prefs = parsePreferences(input.entries);
 
+  // Learn real attributes (genres, language, mood) of loved titles from TMDB
+  // details; not_for_me contributes a smaller negative genre weight. This is
+  // recomputed every request — only discover/details are cached upstream, so
+  // a new reaction is reflected in the very next feed.
+  const resolvedWeights = await resolveTitleTasteWeights(
+    input.entries,
+    input.getTitleDetails ?? input.titleDetails,
+    input.signal,
+  );
+  prefs.genreWeights = resolvedWeights.genreWeights;
+  prefs.languageWeights = resolvedWeights.languageWeights;
+  prefs.moodWeights = resolvedWeights.moodWeights;
+
+  // Loved / seen / not_for_me titles never appear: exact type+id always, plus
+  // normalised name only when the entry had no titleRef.
+  const titleExclusionRefs = new Set<string>(input.excludedRefs);
+  const titleExclusionNames = new Set<string>(input.excludedNames);
+  for (const entry of input.entries) {
+    if (entry.kind !== 'loved' && entry.kind !== 'seen' && entry.kind !== 'not_for_me') continue;
+    const parsed = parseTitleRef(entry.titleRef);
+    if (entry.titleRef?.trim()) {
+      if (parsed) titleExclusionRefs.add(`${parsed.type}:${parsed.id}`);
+    } else {
+      titleExclusionNames.add(normalizeExclusionName(entry.value));
+    }
+  }
+
   const select = (section: 'galaxy' | 'vault', buckets: Bucket[], taken: Set<string>, limit: number) => {
     const eligible = (bucket: Bucket, card: TitleCard) => {
       if (!card.posterUrl) return false;
       const ref = `${card.type}:${card.id}`;
-      if (input.excludedRefs.has(ref) || taken.has(ref)) return false;
-      const name = card.title.trim().toLowerCase().replace(/\s+/g, ' ');
-      if (input.excludedNames.has(name)) return false;
+      if (titleExclusionRefs.has(ref) || taken.has(ref)) return false;
+      const name = normalizeExclusionName(card.title);
+      if (titleExclusionNames.has(name)) return false;
       if (card.genreIds.some((g) => EXCLUDED_GENRE_ID_SET.has(g))) {
         // Animated kids titles are allowed only when the vault likes animation for kids.
         const onlyKidsExcluded = card.genreIds
@@ -462,9 +629,24 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
         );
         const score = (card: TitleCard) => {
           let s = 0;
-          if (prefs.languages.has(bucket.language) || (card.language && prefs.languages.has(card.language))) s += 2;
+          const keywordLanguage =
+            prefs.languages.has(bucket.language) ||
+            (card.language !== null && prefs.languages.has(card.language));
+          const languageWeight = Math.max(
+            prefs.languageWeights.get(bucket.language) ?? 0,
+            card.language ? (prefs.languageWeights.get(card.language) ?? 0) : 0,
+          );
+          s += keywordLanguage ? 2 : Math.min(2, Math.max(0, languageWeight));
           if (card.genreIds.some((g) => prefs.genreIds.has(g))) s += 1.5;
-          if (prefs.moods.has(moodFor(card.genreIds))) s += 1;
+          const resolvedGenreScore = card.genreIds.reduce(
+            (sum, g) => sum + (prefs.genreWeights.get(g) ?? 0),
+            0,
+          );
+          s += Math.min(2, Math.max(-1, resolvedGenreScore));
+          const mood = moodFor(card.genreIds);
+          if (prefs.moods.has(mood)) s += 1;
+          const moodWeight = prefs.moodWeights.get(mood) ?? 0;
+          if (moodWeight > 0) s += Math.min(1, moodWeight * 0.5);
           if (section === 'vault') {
             if (card.genreIds.some((g) => (VAULT_CORE_GENRES as readonly number[]).includes(g))) s += 2;
             else if (card.genreIds.includes(18)) s += 1;
@@ -481,12 +663,17 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
 
     // Deterministic bucket order, preferred languages first; preferred buckets
     // get double weight in the rotation so they gently take a larger share.
+    // Preferred = spoken language taste plus languages of loved titles.
+    const preferredLanguages = new Set<string>(prefs.languages);
+    for (const [lang, weight] of prefs.languageWeights) {
+      if (weight > 0) preferredLanguages.add(lang);
+    }
     const ordered = seededShuffle(prepared, `${dayKey}:order:${section}`).sort((a, b) => {
-      const ap = prefs.languages.has(a.bucket.language) ? 0 : 1;
-      const bp = prefs.languages.has(b.bucket.language) ? 0 : 1;
+      const ap = preferredLanguages.has(a.bucket.language) ? 0 : 1;
+      const bp = preferredLanguages.has(b.bucket.language) ? 0 : 1;
       return ap - bp;
     });
-    const rotation = ordered.flatMap((entry) => (prefs.languages.has(entry.bucket.language) ? [entry, entry] : [entry]));
+    const rotation = ordered.flatMap((entry) => (preferredLanguages.has(entry.bucket.language) ? [entry, entry] : [entry]));
 
     // Flatten the round-robin into one sequence, then pick from it. Galaxy
     // targets ~40% series (10 of 24) on the first pass and caps animation at
@@ -516,18 +703,10 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
     const movieTarget = tvTarget !== null ? limit - tvTarget : null;
     const typeCounts: Record<MediaType, number> = { movie: 0, tv: 0 };
 
-    const tryPick = (entry: PreparedEntry, card: TitleCard, enforceTypeQuota: boolean): boolean => {
-      const ref = `${card.type}:${card.id}`;
-      if (seen.has(ref)) return false;
-      const animated = card.genreIds.includes(16);
-      if (animated && animatedCount >= maxAnimated) return false;
-      if (enforceTypeQuota && tvTarget !== null && movieTarget !== null) {
-        const cap = card.type === 'tv' ? tvTarget : movieTarget;
-        if (typeCounts[card.type] >= cap) return false;
-      }
-      seen.add(ref);
-      typeCounts[card.type] += 1;
-      if (animated) animatedCount += 1;
+    // Balance (galaxy only): learned taste shifts the mix but never takes it
+    // over. Caps are relative to the number of picks we can actually make;
+    // a reserve of picks stays outside the learned taste when such picks exist.
+    const matchesTaste = (entry: PreparedEntry, card: TitleCard): boolean => {
       const mood = moodFor(card.genreIds);
       if (
         prefs.languages.has(entry.bucket.language) ||
@@ -535,6 +714,72 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
         card.genreIds.some((g) => prefs.genreIds.has(g)) ||
         prefs.moods.has(mood)
       ) {
+        return true;
+      }
+      const languageWeight = Math.max(
+        prefs.languageWeights.get(entry.bucket.language) ?? 0,
+        card.language ? (prefs.languageWeights.get(card.language) ?? 0) : 0,
+      );
+      if (languageWeight > 0) return true;
+      if (card.genreIds.some((g) => (prefs.genreWeights.get(g) ?? 0) > 0)) return true;
+      if ((prefs.moodWeights.get(mood) ?? 0) > 0) return true;
+      return false;
+    };
+    // Caps are proportions of the intended galaxy size (limit), so a thin
+    // pool still returns what it has instead of being capped down to nothing.
+    const balanceTarget = limit;
+    const moodCap =
+      section === 'galaxy' && balanceTarget > 0
+        ? Math.max(1, Math.floor(balanceTarget * 0.4))
+        : Number.POSITIVE_INFINITY;
+    const languageCap =
+      section === 'galaxy' && balanceTarget > 0
+        ? Math.max(1, Math.floor(balanceTarget * 0.35))
+        : Number.POSITIVE_INFINITY;
+    let nonMatchEligible = 0;
+    if (section === 'galaxy') {
+      const firstByRef = new Map<string, { entry: PreparedEntry; card: TitleCard }>();
+      for (const item of sequence) {
+        const ref = `${item.card.type}:${item.card.id}`;
+        if (!firstByRef.has(ref)) firstByRef.set(ref, item);
+      }
+      for (const item of firstByRef.values()) {
+        if (!matchesTaste(item.entry, item.card)) nonMatchEligible += 1;
+      }
+    }
+    const discoveryReserve =
+      section === 'galaxy' && balanceTarget > 0
+        ? Math.min(Math.ceil(balanceTarget * 0.2), nonMatchEligible)
+        : 0;
+    const matchedCap = discoveryReserve > 0 ? balanceTarget - discoveryReserve : Number.POSITIVE_INFINITY;
+    const moodCounts = new Map<Mood, number>();
+    const languageCounts = new Map<string, number>();
+    let matchedCount = 0;
+
+    const tryPick = (entry: PreparedEntry, card: TitleCard, enforceTypeQuota: boolean): boolean => {
+      const ref = `${card.type}:${card.id}`;
+      if (seen.has(ref)) return false;
+      const animated = card.genreIds.includes(16);
+      if (animated && animatedCount >= maxAnimated) return false;
+      const mood = moodFor(card.genreIds);
+      const languageKey = card.language ?? entry.bucket.language;
+      const isMatch = matchesTaste(entry, card);
+      if (section === 'galaxy') {
+        if ((moodCounts.get(mood) ?? 0) >= moodCap) return false;
+        if ((languageCounts.get(languageKey) ?? 0) >= languageCap) return false;
+        if (isMatch && matchedCount >= matchedCap) return false;
+      }
+      if (enforceTypeQuota && tvTarget !== null && movieTarget !== null) {
+        const cap = card.type === 'tv' ? tvTarget : movieTarget;
+        if (typeCounts[card.type] >= cap) return false;
+      }
+      seen.add(ref);
+      typeCounts[card.type] += 1;
+      if (animated) animatedCount += 1;
+      moodCounts.set(mood, (moodCounts.get(mood) ?? 0) + 1);
+      languageCounts.set(languageKey, (languageCounts.get(languageKey) ?? 0) + 1);
+      if (isMatch) {
+        matchedCount += 1;
         matchedPreference = true;
       }
       picked.push({

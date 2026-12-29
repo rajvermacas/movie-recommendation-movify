@@ -213,36 +213,54 @@ export function createMemory(db: DatabaseSync) {
     seenNames: Set<string>;
     notForMeRefs: Set<string>;
     notForMeNames: Set<string>;
+    lovedRefs: Set<string>;
+    lovedNames: Set<string>;
   } {
     const rows = db
-      .prepare("SELECT kind, normalized_value, title_ref FROM taste WHERE kind IN ('seen', 'not_for_me')")
+      .prepare("SELECT kind, normalized_value, title_ref FROM taste WHERE kind IN ('seen', 'not_for_me', 'loved')")
       .all() as Array<{ kind: string; normalized_value: string; title_ref: string | null }>;
     const seenRefs = new Set<string>();
     const seenNames = new Set<string>();
     const notForMeRefs = new Set<string>();
     const notForMeNames = new Set<string>();
+    const lovedRefs = new Set<string>();
+    const lovedNames = new Set<string>();
     for (const row of rows) {
+      // Exact type+id always excludes. A normalised name only excludes when
+      // the entry carried no titleRef (a remake sharing the name stays allowed).
       if (row.kind === 'seen') {
         if (row.title_ref) seenRefs.add(row.title_ref);
-        seenNames.add(row.normalized_value);
+        else seenNames.add(row.normalized_value);
+      } else if (row.kind === 'loved') {
+        if (row.title_ref) lovedRefs.add(row.title_ref);
+        else lovedNames.add(row.normalized_value);
       } else {
         if (row.title_ref) notForMeRefs.add(row.title_ref);
-        notForMeNames.add(row.normalized_value);
+        else notForMeNames.add(row.normalized_value);
       }
     }
-    return { seenRefs, seenNames, notForMeRefs, notForMeNames };
+    return { seenRefs, seenNames, notForMeRefs, notForMeNames, lovedRefs, lovedNames };
   }
 
-  function formatForPrompt(): string {
+  function formatForPrompt(
+    titleAttrs?: ReadonlyMap<string, { genres?: readonly string[]; language?: string | null }>,
+  ): string {
     const entries = list().slice(0, 50);
-    const payload = entries.map((entry) => ({
-      id: entry.id,
-      kind: entry.kind,
-      value: sanitizeControlChars(entry.value, 120),
-      ...(entry.titleRef ? { titleRef: sanitizeControlChars(entry.titleRef, 64) } : {}),
-      strength: entry.strength,
-      source: entry.source,
-    }));
+    const payload = entries.map((entry) => {
+      const attrs = entry.titleRef ? titleAttrs?.get(entry.titleRef) : undefined;
+      return {
+        id: entry.id,
+        kind: entry.kind,
+        value: sanitizeControlChars(entry.value, 120),
+        ...(entry.titleRef ? { titleRef: sanitizeControlChars(entry.titleRef, 64) } : {}),
+        ...(attrs?.genres && attrs.genres.length > 0
+          ? { genres: attrs.genres.slice(0, 6).map((g) => sanitizeControlChars(g, 40)) }
+          : {}),
+        ...(attrs?.language ? { language: sanitizeControlChars(attrs.language, 8) } : {}),
+        strength: entry.strength,
+        source: entry.source,
+      };
+    });
 
     const items: typeof payload = [];
     let totalLen = 2; // "[]"

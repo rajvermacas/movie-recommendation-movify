@@ -195,9 +195,13 @@ export function createApp(deps: AppDeps): Hono {
       const excluded = memory.getExcludedSets();
       const home = await buildHomeFeed({
         discover: (params, signal) => tmdb.discoverTitles(params, signal),
+        // Cached TMDB details (the discover results are likewise cached);
+        // the personalised list itself is never cached, so a new reaction
+        // is reflected in the next feed at once.
+        getTitleDetails: (type, id, signal) => tmdb.getTitleDetails(type, id, signal),
         entries: memory.list(),
-        excludedRefs: new Set([...excluded.seenRefs, ...excluded.notForMeRefs]),
-        excludedNames: new Set([...excluded.seenNames, ...excluded.notForMeNames]),
+        excludedRefs: new Set([...excluded.seenRefs, ...excluded.notForMeRefs, ...excluded.lovedRefs]),
+        excludedNames: new Set([...excluded.seenNames, ...excluded.notForMeNames, ...excluded.lovedNames]),
         signal: c.req.raw.signal,
       });
       return c.json(home);

@@ -665,4 +665,114 @@ describe('agent', () => {
       db.close();
     }
   });
+
+  it('treats loved titles as already watched in chat, with the usual exceptions', async () => {
+    let step = 0;
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        step += 1;
+        if (step === 1) {
+          return {
+            stream: simulateReadableStream({
+              chunks: toolCallsStream([
+                {
+                  id: 'tc1',
+                  name: 'show_titles',
+                  input: {
+                    includeSeen: true,
+                    items: [
+                      { id: 300, type: 'movie', reason: 'Loved already' },
+                      { id: 200, type: 'movie', reason: 'Fresh pick' },
+                    ],
+                  },
+                },
+              ]),
+            }),
+          };
+        }
+        return { stream: simulateReadableStream({ chunks: textStream('Try Fresh Gem!') }) };
+      },
+    });
+    const { db, deps } = makeDeps(
+      model,
+      makeTmdbMockFetch({ 300: { title: 'Loved Gem' }, 200: { title: 'Fresh Gem' } }),
+    );
+    try {
+      deps.memory.remember({ kind: 'loved', value: 'Loved Gem', titleRef: 'movie:300' });
+
+      // Loved alone behaves like seen: excluded unless named / include-seen.
+      const resNeg = await runAgent(deps, {
+        conversationId: 'conv-loved-neg',
+        message: "Recommend something I haven't watched",
+        emit: () => {},
+      });
+      assert.deepEqual(resNeg.titles.map((t) => t.id), [200]);
+
+      step = 0;
+      const resSeen = await runAgent(deps, {
+        conversationId: 'conv-loved-seen',
+        message: 'Please include seen titles too',
+        emit: () => {},
+      });
+      assert.deepEqual(resSeen.titles.map((t) => t.id), [300, 200]);
+
+      step = 0;
+      const resNamed = await runAgent(deps, {
+        conversationId: 'conv-loved-named',
+        message: 'Tell me about Loved Gem anyway',
+        emit: () => {},
+      });
+      assert.deepEqual(resNamed.titles.map((t) => t.id), [300, 200]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('adds real genres and language of loved titles to the saved taste prompt data', async () => {
+    let seenPrompt = '';
+    const model = new MockLanguageModelV4({
+      doStream: async ({ prompt }) => {
+        seenPrompt = JSON.stringify(prompt);
+        return { stream: simulateReadableStream({ chunks: textStream('Noted.') }) };
+      },
+    });
+    const baseFetch = makeTmdbMockFetch({});
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/3/movie/496243') {
+        return new Response(
+          JSON.stringify({
+            id: 496243,
+            title: 'Parasite',
+            release_date: '2019-05-30',
+            overview: 'A family schemes.',
+            vote_average: 8.5,
+            vote_count: 18000,
+            original_language: 'ko',
+            genres: [
+              { id: 53, name: 'Thriller' },
+              { id: 18, name: 'Drama' },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return baseFetch(input);
+    };
+    const { db, deps } = makeDeps(model, fetchImpl);
+    const tmdb2 = createTmdbClient({ apiToken: 'tok', db, fetchImpl });
+    try {
+      deps.memory.remember({ kind: 'loved', value: 'Parasite', titleRef: 'movie:496243' });
+      await runAgent({ ...deps, tmdb: tmdb2 }, {
+        conversationId: 'conv-loved-attrs',
+        message: 'Recommend something new',
+        emit: () => {},
+      });
+      assert.match(seenPrompt, /saved_taste_data/);
+      assert.match(seenPrompt, /genres.*Thriller.*Drama/);
+      assert.match(seenPrompt, /language.*ko/);
+    } finally {
+      db.close();
+    }
+  });
 });

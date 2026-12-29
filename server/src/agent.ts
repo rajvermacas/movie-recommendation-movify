@@ -198,6 +198,49 @@ function wrapPriorWebReply(content: string): string {
   ].join('\n');
 }
 
+/**
+ * Compact real attributes (genres, language) of loved titles from cached TMDB
+ * details, keyed by titleRef, for the delimited saved-taste prompt data.
+ * Recent titles only (10), low concurrency; failures are skipped.
+ */
+async function resolveLovedTitleAttrs(
+  deps: AgentDeps,
+  signal?: AbortSignal,
+): Promise<Map<string, { genres: string[]; language: string | null }>> {
+  const attrs = new Map<string, { genres: string[]; language: string | null }>();
+  const work: Array<{ ref: string; type: MediaType; id: number }> = [];
+  const seenRefs = new Set<string>();
+  for (const entry of deps.memory.list('loved')) {
+    const ref = entry.titleRef?.trim();
+    if (!ref || seenRefs.has(ref)) continue;
+    const m = /^(movie|tv):(\d+)$/.exec(ref);
+    if (!m) continue;
+    const id = Number(m[2]);
+    if (!Number.isInteger(id) || id <= 0) continue;
+    seenRefs.add(ref);
+    work.push({ ref, type: m[1] as MediaType, id });
+    if (work.length >= 10) break;
+  }
+  for (let i = 0; i < work.length; i += 3) {
+    const chunk = work.slice(i, i + 3);
+    await Promise.all(
+      chunk.map(async (item) => {
+        try {
+          const details = await deps.tmdb.getTitleDetails(item.type, item.id, signal);
+          attrs.set(item.ref, {
+            genres: details.genres.slice(0, 6),
+            language: details.language,
+          });
+        } catch {
+          // Skip failed lookups; the title name/ref is still in the taste data.
+        }
+      }),
+    );
+    if (signal?.aborted) break;
+  }
+  return attrs;
+}
+
 function buildSystemPrompt(tasteDataBlock: string, state?: UIState): string {
   const stateBlock = formatStateForPrompt(state);
   return [
@@ -284,7 +327,8 @@ export async function runAgent(
 
   deps.memory.appendMessage(input.conversationId, 'user', input.message, false);
 
-  const system = buildSystemPrompt(deps.memory.formatForPrompt(), input.state);
+  const lovedTitleAttrs = await resolveLovedTitleAttrs(deps, input.abortSignal);
+  const system = buildSystemPrompt(deps.memory.formatForPrompt(lovedTitleAttrs), input.state);
 
   const emitStep = async (toolName: string) => {
     await input.emit({
@@ -583,7 +627,14 @@ export async function runAgent(
           const refKey = normalizeTitleKey(card.type, card.id);
           const normName = normalizeTitleName(card.title);
           const namedByUser = userNamedTitle(input.message, card.title);
-          const isSeen = excluded.seenRefs.has(refKey) || excluded.seenNames.has(normName);
+          // Loved alone counts as already watched for recommendations (seen +
+          // loved coexist in memory; both stay excluded here, subject to the
+          // same named-title / include-seen exceptions as seen titles).
+          const isSeen =
+            excluded.seenRefs.has(refKey) ||
+            excluded.seenNames.has(normName) ||
+            excluded.lovedRefs.has(refKey) ||
+            excluded.lovedNames.has(normName);
           const isNotForMe =
             excluded.notForMeRefs.has(refKey) || excluded.notForMeNames.has(normName);
 
