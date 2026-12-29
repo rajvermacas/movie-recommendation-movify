@@ -42,7 +42,7 @@ export const VIBES = [
   { id: 'bittersweet', definition: 'Joy and loss held together; happy-sad without a clean ending.', examples: ['Manchester by the Sea', 'About Time'] },
   { id: 'satire', definition: 'Comedy with a target: institutions and vanities held up to ridicule.', examples: ['Dr. Strangelove', 'Don’t Look Up'] },
   { id: 'dark-comedy', definition: 'Grim subjects mined for laughs; mordant laughter at murder or blackmail schemes is dark-comedy, not mystery.', examples: ['Fargo', 'In Bruges'] },
-  { id: 'epic', definition: 'Sweeping scale: journeys, armies and destiny across a vast canvas.', examples: ['Lawrence of Arabia', 'Dune: Part Two'] },
+  { id: 'epic', definition: 'A grand story told on a sweeping canvas: kingdoms, wars, legendary journeys or generations shaped by history or myth. Never superhero or comic-book films, monster or robot spectacle, or a blockbuster that is only big and loud.', examples: ['Lawrence of Arabia', 'Gladiator'] },
   { id: 'sports', definition: 'Competition, training and contests as the arena of character.', examples: ['Rocky', 'Moneyball'] },
   { id: 'road-trip', definition: 'Moving across distance together; the journey changes the travellers.', examples: ['Little Miss Sunshine', 'Thelma & Louise'] },
   { id: 'nostalgic', definition: 'Longing for a remembered past; warmth for what is gone.', examples: ['Cinema Paradiso', 'Midnight in Paris'] },
@@ -352,7 +352,7 @@ export function fallbackTagTitle(input: VibeTagInput): TitleVibes {
   return { lead, supporting, mood: fallbackMood(input.genres), source: 'fallback' };
 }
 
-export const VIBES_PROMPT_VERSION = 'vibes-v3';
+export const VIBES_PROMPT_VERSION = 'vibes-v4';
 const PERMANENT_TTL_MS = 100 * 365.25 * 24 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 20_000;
 const DEFAULT_BATCH_SIZE = 10;
