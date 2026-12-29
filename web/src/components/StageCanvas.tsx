@@ -18,6 +18,9 @@ type Props = {
   subsetFocusToken: number;
   pulseToken: number;
   waveSwapToken?: number;
+  setChangeToken?: number;
+  setChangeKind?: 'reaction' | 'home';
+  reactionKey?: string | null;
   isSpinEnabled?: () => boolean;
   onSpinPrefetch?: (view: 'galaxy' | 'vault') => void;
   onSpinTrigger?: (view: 'galaxy' | 'vault') => void;
@@ -40,6 +43,9 @@ export function StageCanvas({
   subsetFocusToken,
   pulseToken,
   waveSwapToken = 0,
+  setChangeToken = 0,
+  setChangeKind,
+  reactionKey = null,
   isSpinEnabled,
   onSpinPrefetch,
   onSpinTrigger,
@@ -84,6 +90,9 @@ export function StageCanvas({
     reactions,
     subsetFocusToken,
     waveSwapToken,
+    setChangeToken,
+    setChangeKind,
+    reactionKey,
   });
   latestStateRef.current = {
     mode,
@@ -94,6 +103,9 @@ export function StageCanvas({
     reactions,
     subsetFocusToken,
     waveSwapToken,
+    setChangeToken,
+    setChangeKind,
+    reactionKey,
   };
 
   const [badges, setBadges] = useState<VaultBadgePos[]>([]);
@@ -145,8 +157,11 @@ export function StageCanvas({
       reactions,
       subsetFocusToken,
       waveSwapToken,
+      setChangeToken,
+      setChangeKind,
+      reactionKey,
     });
-  }, [mode, titles, selectedKey, highlightKey, chatOpen, reactions, subsetFocusToken, waveSwapToken]);
+  }, [mode, titles, selectedKey, highlightKey, chatOpen, reactions, subsetFocusToken, waveSwapToken, setChangeToken, setChangeKind, reactionKey]);
 
   useEffect(() => {
     if (pulseToken > 0) {

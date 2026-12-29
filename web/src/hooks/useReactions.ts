@@ -70,7 +70,7 @@ export function isSeenOnlyRef(entries: readonly TasteEntry[], ref: string): bool
   return hasSeen && !hasOpinion;
 }
 
-export function useReactions(onTasteMutated: () => void) {
+export function useReactions(onTasteMutated: (reactionKey?: string | null) => void) {
   const [tasteEntries, setTasteEntries] = useState<TasteEntry[]>([]);
   const [reactions, setReactions] = useState<Record<string, TitleReactionState>>({});
   const [libraryItems, setLibraryItems] = useState<LibraryItem[]>([]);
@@ -223,7 +223,7 @@ export function useReactions(onTasteMutated: () => void) {
             createdEntryId,
           },
         ]);
-        onTasteMutated();
+        onTasteMutated(key);
         return newState;
       } catch (err) {
         setReactionError(err instanceof Error ? err.message : 'Could not save reaction.');
@@ -269,7 +269,7 @@ export function useReactions(onTasteMutated: () => void) {
             createdEntryId: null,
           },
         ]);
-        onTasteMutated();
+        onTasteMutated(key);
       } catch (err) {
         setReactionError(err instanceof Error ? err.message : 'Could not remove title.');
       } finally {
@@ -294,7 +294,7 @@ export function useReactions(onTasteMutated: () => void) {
         const removedSet = new Set(item.entryIds);
         setTasteEntries((prev) => prev.filter((e) => !removedSet.has(e.id)));
         setLibraryItems((prev) => prev.filter((it) => it !== item));
-        onTasteMutated();
+        onTasteMutated(null);
       } catch (err) {
         setLibraryError(err instanceof Error ? err.message : 'Could not remove entry.');
       }
@@ -344,7 +344,7 @@ export function useReactions(onTasteMutated: () => void) {
       setReactions((prev) => ({ ...prev, [last.key]: restored }));
       await loadTasteList();
       void loadLibrary();
-      onTasteMutated();
+      onTasteMutated(last.key);
     } catch (err) {
       setReactionError(err instanceof Error ? err.message : 'Could not undo last change.');
       await loadTasteList();
@@ -381,7 +381,7 @@ export function useReactions(onTasteMutated: () => void) {
         }
         return next;
       });
-      onTasteMutated();
+      onTasteMutated(null);
     },
     [onTasteMutated],
   );
@@ -402,7 +402,7 @@ export function useReactions(onTasteMutated: () => void) {
           return next;
         });
         void loadLibrary();
-        onTasteMutated();
+        onTasteMutated(null);
       } catch (err) {
         setTasteError(err instanceof Error ? err.message : 'Could not remove that item.');
       }
@@ -418,7 +418,7 @@ export function useReactions(onTasteMutated: () => void) {
       setReactions({});
       setLibraryItems([]);
       setUndoStack([]);
-      onTasteMutated();
+      onTasteMutated(null);
     } catch (err) {
       setTasteError(err instanceof Error ? err.message : 'Could not clear saved taste.');
     }

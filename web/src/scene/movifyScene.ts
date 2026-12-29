@@ -75,6 +75,8 @@ export class MovifyScene {
   private chatOpen = false;
   private reactions: Record<string, TitleReactionState> = {};
   private lastFocusToken = 0;
+  private lastSetChangeToken = 0;
+  private lastSelectionClosedAt = 0;
 
   private reduced: MediaQueryList;
   private introActive = false;
@@ -116,7 +118,9 @@ export class MovifyScene {
     this.cardManager = new PosterCardManager(
       this.sceneRoot,
       this.renderer.capabilities.getMaxAnisotropy(),
+      (tex) => this.renderer.initTexture(tex),
     );
+    this.cardManager.setReducedMotion(this.reduced.matches);
 
     // Thin progress ring around the blob (visible from ~35% spin charge).
     this.ringGroup = new THREE.Group();
@@ -144,9 +148,11 @@ export class MovifyScene {
     this.scene.add(this.ringGroup);
 
     this.spinTracker = new SpinChargeTracker({
+      // Spin-to-refresh also works while the title card is open (the open
+      // poster's slot is protected). Still off while typing in a text field.
       isEnabled: () =>
         (this.mode === 'galaxy' || this.mode === 'vault') &&
-        !this.selectedKey &&
+        !this.isTextFocused() &&
         this.callbacks.isSpinEnabled?.() !== false,
       onCharge: (charge) => {
         this.spinCharge = charge;
@@ -244,10 +250,22 @@ export class MovifyScene {
     this.spinCharge = 0;
   }
 
+  private isTextFocused(): boolean {
+    const a = document.activeElement;
+    return Boolean(
+      a &&
+        (a.tagName === 'INPUT' ||
+          a.tagName === 'TEXTAREA' ||
+          a.tagName === 'SELECT' ||
+          (a as HTMLElement).isContentEditable),
+    );
+  }
+
   public setState(next: SceneUpdateState): void {
+    const now = performance.now();
     const modeChanged = next.mode !== this.mode;
     const prevSelected = this.selectedKey;
-    const prevTitleCount = this.currentTitles.length;
+    const selectionChanged = next.selectedKey !== prevSelected;
     const titleKeysChanged =
       next.titles.length !== this.currentTitles.length ||
       next.titles.some((t, i) => t.key !== this.currentTitles[i]?.key);
@@ -258,13 +276,23 @@ export class MovifyScene {
     if (typeof next.waveSwapToken === 'number' && next.waveSwapToken > 0) {
       this.lastWaveToken = next.waveSwapToken;
     }
+    const setChangeTokenChanged =
+      typeof next.setChangeToken === 'number' &&
+      next.setChangeToken > 0 &&
+      next.setChangeToken !== this.lastSetChangeToken;
+    if (typeof next.setChangeToken === 'number' && next.setChangeToken > 0) {
+      this.lastSetChangeToken = next.setChangeToken;
+    }
     const isWaveSwap =
       waveTokenChanged &&
       !modeChanged &&
       (next.mode === 'galaxy' || next.mode === 'vault') &&
-      prevTitleCount > 0 &&
       this.cardManager.list.length > 0 &&
       next.titles.length > 0;
+    const isReactionChange = setChangeTokenChanged && next.setChangeKind === 'reaction';
+    const isHomeChange = setChangeTokenChanged && next.setChangeKind !== 'reaction';
+
+    if (prevSelected && !next.selectedKey) this.lastSelectionClosedAt = now;
 
     this.mode = next.mode;
     this.currentTitles = next.titles;
@@ -272,6 +300,8 @@ export class MovifyScene {
     this.highlightKey = next.highlightKey;
     this.chatOpen = next.chatOpen;
     this.reactions = next.reactions;
+    this.cardManager.setReducedMotion(this.reduced.matches);
+    this.cardManager.setProtectKey(next.selectedKey);
 
     const shouldFocusFirst =
       typeof next.subsetFocusToken === 'number' &&
@@ -281,23 +311,78 @@ export class MovifyScene {
       this.lastFocusToken = next.subsetFocusToken;
     }
 
+    const mgr = this.cardManager;
+    const compY = this.metrics.compY;
+    const quat = this.controls.globeQuat;
+
     if (isWaveSwap) {
-      // Spin-refresh: wave-swap slot by slot; reconcile counts when done.
+      // Spin-refresh / New picks / Previous picks. Works with the title card
+      // open too: the selected slot is protected, every other slot swaps.
       this.splash = Math.max(this.splash, 0.55);
       if (!next.selectedKey) this.controls.panelFocus = false;
-      this.cardManager.beginWaveSwap(
-        next.titles,
-        next.mode,
-        this.metrics.compY,
-        this.reduced.matches,
-        () => {
-          if (this.disposed) return;
-          this.cardManager.syncCards(this.currentTitles, this.mode, this.metrics.compY);
-          this.cardManager.rebuildActiveMeshes();
-        },
-      );
+      mgr.beginSetChange(next.titles, next.mode, compY, {
+        full: true,
+        protectKey: next.selectedKey,
+        globeQuat: quat,
+      });
+    } else if (modeChanged && this.cardManager.list.length >= 0) {
+      // A real view/subset change always wins over a reaction payload that
+      // lands in the same beat: full re-layout path below.
+      mgr.beginSetChange(next.titles, next.mode, compY, {
+        full: true,
+        recomputePositions: true,
+        protectKey: next.selectedKey,
+        globeQuat: quat,
+      });
+      if (mgr.hasDeferredPendings) mgr.releaseDeferredAfter(0);
+      this.splash = 1;
+      if (shouldFocusFirst && next.titles.length > 0 && next.titles.length <= 5) {
+        this.controls.resetFront();
+      }
+      if (!next.selectedKey) {
+        this.controls.panelFocus = false;
+      }
+    } else if (isReactionChange) {
+      // Love it / Not for me refresh: do nothing while the title card is
+      // open; start ~300 ms after it closes, at most ~6 visible changes.
+      const priorityKey = next.reactionKey ?? next.selectedKey ?? prevSelected;
+      if (next.selectedKey) {
+        mgr.beginSetChange(next.titles, next.mode, compY, {
+          limited: true,
+          deferred: true,
+          protectKey: next.selectedKey,
+          priorityKey,
+          globeQuat: quat,
+        });
+      } else {
+        const sinceClose = this.lastSelectionClosedAt > 0 ? now - this.lastSelectionClosedAt : 9999;
+        const waitForClose = sinceClose < 300;
+        mgr.beginSetChange(next.titles, next.mode, compY, {
+          limited: true,
+          deferred: waitForClose,
+          protectKey: null,
+          priorityKey,
+          releaseAt: waitForClose ? this.lastSelectionClosedAt + 300 : now,
+          globeQuat: quat,
+        });
+      }
+    } else if (isHomeChange && !modeChanged) {
+      // Chat memory / library-driven home refresh: shared smooth path,
+      // selected slot protected if a card happens to be open.
+      mgr.beginSetChange(next.titles, next.mode, compY, {
+        full: true,
+        protectKey: next.selectedKey,
+        globeQuat: quat,
+      });
     } else if (modeChanged || titleKeysChanged) {
-      this.cardManager.syncCards(next.titles, next.mode, this.metrics.compY);
+      // Galaxy <-> vault, person/chat/category subsets, initial load.
+      mgr.beginSetChange(next.titles, next.mode, compY, {
+        full: true,
+        recomputePositions: true,
+        protectKey: next.selectedKey,
+        globeQuat: quat,
+      });
+      if (mgr.hasDeferredPendings) mgr.releaseDeferredAfter(0);
       if (modeChanged || shouldFocusFirst) {
         this.splash = 1;
       }
@@ -307,13 +392,35 @@ export class MovifyScene {
       if (!next.selectedKey) {
         this.controls.panelFocus = false;
       }
+    } else if (selectionChanged && mgr.list.length > 0) {
+      if (!next.selectedKey && prevSelected) {
+        if (mgr.hasDeferredPendings) {
+          // Reaction change: start ~300 ms after the card closes.
+          mgr.releaseDeferredAfter(300);
+        } else if (mgr.hasDivergenceFrom(this.currentTitles)) {
+          // e.g. spin-while-open retained the selected poster: closing now
+          // leaves exactly the new set.
+          mgr.beginSetChange(this.currentTitles, this.mode, compY, {
+            full: true,
+            protectKey: null,
+            globeQuat: quat,
+          });
+        }
+      } else if (next.selectedKey) {
+        // Opened/switched card: protect its slot; re-plan any held-over
+        // remainder (a previously protected slot now swaps to its held title).
+        if (mgr.hasDivergenceFrom(this.currentTitles)) {
+          mgr.beginSetChange(this.currentTitles, this.mode, compY, {
+            full: true,
+            deferred: mgr.hasDeferredPendings,
+            protectKey: next.selectedKey,
+            globeQuat: quat,
+          });
+        }
+      }
     }
 
-    if (
-      next.mode === 'subset' ||
-      next.selectedKey ||
-      this.callbacks.isSpinEnabled?.() === false
-    ) {
+    if (next.mode === 'subset' || this.callbacks.isSpinEnabled?.() === false) {
       this.spinTracker.reset();
       this.spinCharge = 0;
     }
@@ -339,10 +446,10 @@ export class MovifyScene {
   }
 
   private updateSpinRing(): void {
+    // Visible beside the open card too (camera frames the free area).
     const show =
       this.spinCharge >= SPIN.FEEDBACK_THRESHOLD &&
-      (this.mode === 'galaxy' || this.mode === 'vault') &&
-      !this.selectedKey;
+      (this.mode === 'galaxy' || this.mode === 'vault');
     this.ringGroup.visible = show;
     if (!show) {
       if (this.spinUiVisible) {

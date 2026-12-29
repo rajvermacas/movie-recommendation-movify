@@ -339,9 +339,10 @@ export class GlobeControls {
     if (this.pointers.size === 2 && this.pinching) {
       const pts = Array.from(this.pointers.values());
       const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      // Proportional like ctrl-wheel/gesture zoom: same finger travel
+      // changes the same fraction of distance at any zoom level.
       this.targetDist = this.clampDist(
-        this.pinchStartTargetDist -
-          (d - this.pinchStartDist) * 0.045 * (this.deps.getMetrics().baseDist / 19.5),
+        this.pinchStartTargetDist * (this.pinchStartDist / Math.max(1, d)),
       );
       this.releasePanelFocus();
       this.noteInput();

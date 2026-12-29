@@ -43,6 +43,11 @@ export type SceneUpdateState = {
   subsetFocusToken?: number;
   /** Incremented when titles arrive via spin-refresh / New picks / Previous picks. */
   waveSwapToken?: number;
+  /** Incremented when a home payload is applied after a reaction/memory/library change. */
+  setChangeToken?: number;
+  setChangeKind?: 'reaction' | 'home';
+  /** Title whose reaction triggered a 'reaction' change (the marked poster). */
+  reactionKey?: string | null;
 };
 
 export type CardRecord = {
@@ -76,6 +81,16 @@ export type CardRecord = {
   swapOpacityFactor: number;
   swapYawExtra: number;
   swapFlipping: boolean;
+  // Unified set-change animation state (see PosterCardManager.beginSetChange)
+  swapPhase: 'idle' | 'deferred' | 'wait' | 'waitBack' | 'out' | 'awaitPaint' | 'in';
+  swapT: number;
+  swapFromOpacity: number;
+  swapFromScale: number;
+  swapGentle: boolean;
+  awaitingPaint: boolean;
+  paintQueued: boolean;
+  posterToken: number;
+  texReady: boolean;
 };
 
 export type LayoutMetrics = {

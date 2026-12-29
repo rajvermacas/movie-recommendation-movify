@@ -105,7 +105,16 @@ export function App() {
   const homeReqSeqRef = useRef(0);
   const homeAbortRef = useRef<AbortController | null>(null);
   const homeTimerRef = useRef<number | null>(null);
-  const pendingHomeRef = useRef<HomeResponse | null>(null);
+  const pendingHomeRef = useRef<{
+    res: HomeResponse;
+    kind: 'reaction' | 'home';
+    reactionKey: string | null;
+  } | null>(null);
+  const [setChangeToken, setSetChangeToken] = useState(0);
+  const setChangeRef = useRef<{ kind: 'reaction' | 'home'; reactionKey: string | null }>({
+    kind: 'home',
+    reactionKey: null,
+  });
   const inSubsetRef = useRef(false);
 
   // Spin-to-refresh session state (separate lists per view).
@@ -143,17 +152,27 @@ export function App() {
     while (arr.length > SPIN_EXCLUDE_CAP) arr.shift();
   }, []);
 
-  const applyHomePayload = useCallback((homeRes: HomeResponse) => {
-    const galaxy = homeRes.galaxy.slice(0, 24).map(homeToStage);
-    const vault = homeRes.vault.slice(0, 14).map(homeToStage);
-    addShown('galaxy', galaxy);
-    addShown('vault', vault);
-    setGalaxyTitles(galaxy);
-    setVaultTitles(vault);
-    setPersonalised(Boolean(homeRes.personalised));
-  }, [addShown]);
+  const applyHomePayload = useCallback(
+    (
+      homeRes: HomeResponse,
+      opts?: { kind?: 'reaction' | 'home'; reactionKey?: string | null },
+    ) => {
+      const galaxy = homeRes.galaxy.slice(0, 24).map(homeToStage);
+      const vault = homeRes.vault.slice(0, 14).map(homeToStage);
+      addShown('galaxy', galaxy);
+      addShown('vault', vault);
+      setGalaxyTitles(galaxy);
+      setVaultTitles(vault);
+      setPersonalised(Boolean(homeRes.personalised));
+      if (opts?.kind) {
+        setChangeRef.current = { kind: opts.kind, reactionKey: opts.reactionKey ?? null };
+        setSetChangeToken((n) => n + 1);
+      }
+    },
+    [addShown],
+  );
 
-  const scheduleHomeRefresh = useCallback(() => {
+  const scheduleHomeRefresh = useCallback((reactionKey?: string | null) => {
     if (homeTimerRef.current !== null) {
       window.clearTimeout(homeTimerRef.current);
     }
@@ -166,11 +185,12 @@ export function App() {
       try {
         const res = await fetchHome(ctrl.signal);
         if (ctrl.signal.aborted || seq !== homeReqSeqRef.current) return;
+        const kind = reactionKey ? 'reaction' : 'home';
         if (inSubsetRef.current) {
-          pendingHomeRef.current = res;
+          pendingHomeRef.current = { res, kind, reactionKey: reactionKey ?? null };
         } else {
           pendingHomeRef.current = null;
-          applyHomePayload(res);
+          applyHomePayload(res, { kind, reactionKey: reactionKey ?? null });
         }
       } catch {
         // Keep current home silently if a background refresh fails
@@ -209,8 +229,11 @@ export function App() {
 
   inSubsetRef.current = nav.subset.kind !== 'none';
   activeViewRef.current = nav.activeView;
-  const spinEnabledNow =
-    nav.subset.kind === 'none' && !nav.selectedItem && !searchOpen && !libraryOpen;
+  // Spin-to-refresh (and its buttons) also work while the title card is
+  // open; the scene protects the selected poster's slot. Still off during
+  // search, library, person/chat subsets (subset.kind !== 'none') and,
+  // in the scene tracker, while typing in a text field.
+  const spinEnabledNow = nav.subset.kind === 'none' && !searchOpen && !libraryOpen;
   spinEnabledRef.current = spinEnabledNow;
 
   const showSpinStatus = useCallback((message: string) => {
@@ -338,7 +361,7 @@ export function App() {
     if (nav.subset.kind === 'none' && pendingHomeRef.current) {
       const deferred = pendingHomeRef.current;
       pendingHomeRef.current = null;
-      applyHomePayload(deferred);
+      applyHomePayload(deferred.res, { kind: deferred.kind, reactionKey: deferred.reactionKey });
     }
   }, [applyHomePayload, nav.subset.kind]);
 
@@ -731,6 +754,9 @@ export function App() {
           subsetFocusToken={nav.subsetFocusToken}
           pulseToken={pulseToken}
           waveSwapToken={waveSwapToken}
+          setChangeToken={setChangeToken}
+          setChangeKind={setChangeRef.current.kind}
+          reactionKey={setChangeRef.current.reactionKey}
           isSpinEnabled={isSpinEnabled}
           onSpinPrefetch={handleSpinPrefetch}
           onSpinTrigger={(view) => void applySpinRefresh(view)}
