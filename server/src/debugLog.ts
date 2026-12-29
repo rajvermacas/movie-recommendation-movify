@@ -14,13 +14,15 @@ export const newId = (): string => randomUUID();
 
 const SECRET_KEY_RE = /(api[-_]?key|access[-_]?token|auth|token|secret|password|passwd|credential|cookie|session[-_]?key)/i;
 const BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi;
-const KV_RE = /([A-Za-z0-9_-]*(?:api[-_]?key|access[-_]?token|auth|token|secret|password|passwd)[A-Za-z0-9_-]*\s*[:=]\s*)([^\s&,;'"\]]{4,})/gi;
-const URLQ_RE = /([?&][A-Za-z0-9_-]*(?:api[-_]?key|access[-_]?token|auth|token|secret|password|passwd)[A-Za-z0-9_-]*=)([^&\s]{4,})/gi;
+const BASIC_RE = /\bBasic\s+[A-Za-z0-9._~+/=-]{4,}/gi;
+const COOKIE_RE = /((?:^|[\s,;])cookie\s*[:=]\s*)(?:[^\s;,}=]+=[^;,}\s]*;?\s*)+/gi;
+const KV_RE = /([A-Za-z0-9_-]*(?:api[-_]?key|access[-_]?token|auth|token|secret|password|passwd|cookie)[A-Za-z0-9_-]*\s*[:=]\s*)([^\s&,;'"\]]{4,})/gi;
+const URLQ_RE = /([?&][A-Za-z0-9_-]*(?:api[-_]?key|access[-_]?token|auth|token|secret|password|passwd|cookie)[A-Za-z0-9_-]*=)([^&\s]{4,})/gi;
 
 export function redactString(s: string, secrets: readonly string[] = []): string {
   let out = s;
   for (const secret of secrets) if (secret) out = out.split(secret).join('[REDACTED]');
-  out = out.replace(BEARER_RE, 'Bearer [REDACTED]').replace(URLQ_RE, '$1[REDACTED]').replace(KV_RE, '$1[REDACTED]');
+  out = out.replace(BASIC_RE, 'Basic [REDACTED]').replace(BEARER_RE, 'Bearer [REDACTED]').replace(COOKIE_RE, '$1[REDACTED]').replace(URLQ_RE, '$1[REDACTED]').replace(KV_RE, '$1[REDACTED]');
   // Long opaque tokens in sk-... / oc_sk... shapes
   out = out.replace(/\b(?:oc_sk|sk|pk)[-_][A-Za-z0-9_-]{6,}/g, '[REDACTED]');
   return out.length > 800 ? out.slice(0, 800) + '…[truncated]' : out;
@@ -57,6 +59,7 @@ function fileDate(name: string): Date | null {
 export class JsonlSink {
   private queue: Promise<void> = Promise.resolve();
   private size = -1;
+  private currentFile = '';
   private dirReady = false;
   readonly dir: string;
   private opts: { maxBytes?: number; keepDays?: number; secrets?: readonly string[] };
@@ -85,12 +88,13 @@ export class JsonlSink {
         try {
           await this.ensure();
           let name = logFileName();
+          if (name !== this.currentFile) { this.currentFile = name; this.size = -1; await this.prune().catch(() => {}); }
           if (this.size < 0) { try { this.size = (await stat(join(this.dir, name))).size; } catch { this.size = 0; } }
           if (this.size + line.length > this.maxBytes && this.size > 0) {
             let n = 2; let cand = name.replace('.jsonl', `-${n}.jsonl`);
             for (;;) { try { await stat(join(this.dir, cand)); n++; cand = name.replace('.jsonl', `-${n}.jsonl`); } catch { break; } }
             await rename(join(this.dir, name), join(this.dir, cand)).catch(() => {});
-            this.size = 0; name = logFileName();
+            this.size = 0; name = logFileName(); this.currentFile = name;
           }
           await appendFile(join(this.dir, name), line, 'utf8');
           this.size += Buffer.byteLength(line);

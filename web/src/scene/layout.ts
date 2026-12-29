@@ -1,5 +1,22 @@
-import * as THREE from 'three';
 import type { CardRecord, LayoutMetrics, SceneViewMode } from './types';
+
+export const HEADER_INSET = 88;
+export const HEADER_INSET_MOBILE = 64;
+export const DOCK_INSET = 150;
+export const DOCK_INSET_MOBILE = 140;
+export const CAMERA_FOV = 46;
+
+/** Distance at which a sphere of `fitRadius` fits inside the free rectangle. */
+export function computeFitDistance(
+  fitRadius: number,
+  h: number,
+  freeW: number,
+  freeH: number,
+): number {
+  const tanHalf = Math.tan((CAMERA_FOV * Math.PI) / 360);
+  const limiting = Math.max(80, Math.min(freeW, freeH));
+  return (fitRadius * h) / (tanHalf * limiting);
+}
 
 export function computeLayoutMetrics(
   w: number,
@@ -10,15 +27,26 @@ export function computeLayoutMetrics(
   const h = Math.max(1, hRaw);
   const aspect = w / h;
   const mobile = w <= 720;
-  const spread = Math.min(1, Math.max(0.55, aspect * 1.18));
+  const spread = Math.min(
+    1,
+    Math.max(mobile ? 0.4 : 0.55, aspect * (mobile ? 0.95 : 1.18)),
+  );
   const zoomRatio = prevTargetDist / Math.max(1, prevBaseDist);
-  const baseDist = aspect >= 1.1 ? 25.0 : aspect >= 0.75 ? 30 : 36;
-  // Posters orbit at about 8.9, so 13 brings the front ones close without the camera entering the ring.
-  const distMin = mobile ? 16 : 13;
+  const compY = mobile ? 1.2 : 1.35;
+  const posterScaleBase = mobile ? 1.5 : 1.38;
+  // Bounding radius of the true (unflattened) poster sphere plus part of a
+  // poster extending beyond its centre point. The sphere is isotropic, so
+  // this fit holds in every orientation.
+  const fitRadius = 8.9 * spread + 2.43 * 0.5 * posterScaleBase * 0.55;
+  const topInset = mobile ? HEADER_INSET_MOBILE : HEADER_INSET;
+  const bottomInset = mobile ? DOCK_INSET_MOBILE : DOCK_INSET;
+  const freeH = Math.max(220, h - topInset - bottomInset);
+  const baseDist = computeFitDistance(fitRadius, h, w, freeH);
+  // Posters orbit at about 8.9*spread, so 13 brings the front ones close
+  // without the camera entering the ring.
+  const distMin = mobile ? 12 : 13;
   const distMax = baseDist * 1.7;
   const targetDist = Math.min(distMax, Math.max(distMin, baseDist * zoomRatio));
-  const compY = mobile ? 1.2 : 1.35;
-  const posterScaleBase = mobile ? 0.8 : 1.38;
 
   return {
     metrics: {
@@ -32,23 +60,16 @@ export function computeLayoutMetrics(
       distMax,
       compY,
       posterScaleBase,
+      fitRadius,
     },
     targetDist,
   };
 }
 
-function setSpherePoint(out: THREE.Vector3, radius: number, latDeg: number, lonRad: number): void {
-  const lat = (latDeg * Math.PI) / 180;
-  out.set(
-    radius * Math.cos(lat) * Math.sin(lonRad),
-    radius * Math.sin(lat),
-    radius * Math.cos(lat) * Math.cos(lonRad),
-  );
-}
-
 /**
- * Evenly distributes items across bands including both poles so infinite vertical
- * rotation never reveals an empty polar cap.
+ * Evenly distributes items over the whole sphere (Fibonacci, poles included,
+ * no clamping or bands) so infinite vertical rotation in any orientation
+ * never reveals an empty band or polar cap.
  */
 export function assignCardPosition(
   rec: CardRecord,
@@ -79,43 +100,19 @@ export function assignCardPosition(
       );
     }
     rec.vaultLocalPos = null;
-  } else if (mode === 'vault') {
-    // 3 bands with poles populated (e.g. for 14: 3 north, 8 middle, 3 south)
-    const polarCount = Math.max(2, Math.floor(n * 0.22));
-    const eqCount = Math.max(1, n - polarCount * 2);
-    if (i < polarCount) {
-      const step = (Math.PI * 2) / polarCount;
-      setSpherePoint(rec.localPos, sphereR, 50, i * step + Math.PI / 6);
-    } else if (i < polarCount + eqCount) {
-      const j = i - polarCount;
-      const step = (Math.PI * 2) / eqCount;
-      setSpherePoint(rec.localPos, sphereR, 0, j * step + step * 0.5);
-    } else {
-      const j = i - polarCount - eqCount;
-      const southCount = Math.max(1, n - polarCount - eqCount);
-      const step = (Math.PI * 2) / southCount;
-      setSpherePoint(rec.localPos, sphereR, -50, j * step + Math.PI / 3);
-    }
-    rec.vaultLocalPos = rec.localPos.clone();
   } else {
-    // Fibonacci sphere keeps all latitudes including both North & South poles balanced
     const golden = Math.PI * (3 - Math.sqrt(5));
     const y = 1 - ((i + 0.5) / n) * 2;
-    const clampedY = Math.max(-0.92, Math.min(0.92, y));
-    const rAtY = Math.sqrt(Math.max(0, 1 - clampedY * clampedY));
+    const rAtY = Math.sqrt(Math.max(0, 1 - y * y));
     const theta = golden * i;
     rec.localPos.set(
       Math.sin(theta) * rAtY * sphereR,
-      clampedY * sphereR,
+      y * sphereR,
       Math.cos(theta) * rAtY * sphereR,
     );
-    rec.vaultLocalPos = null;
+    rec.vaultLocalPos = mode === 'vault' ? rec.localPos.clone() : null;
   }
 
   const m = 3.0 / Math.max(1, rec.localPos.length());
-  rec.introStart.set(
-    rec.localPos.x * m,
-    compY + rec.localPos.y * m * 0.48,
-    rec.localPos.z * m,
-  );
+  rec.introStart.set(rec.localPos.x * m, compY + rec.localPos.y * m, rec.localPos.z * m);
 }

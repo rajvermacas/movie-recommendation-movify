@@ -352,7 +352,16 @@ export function createApp(deps: AppDeps): Hono {
       serverLog('request', {
         method: c.req.method,
         path: u.pathname,
-        query: Object.fromEntries(u.searchParams),
+        query: Object.fromEntries(
+          [...u.searchParams.entries()].map(([k, v]) => [
+            k,
+            k === 'exclude'
+              ? `<${v ? v.split(',').filter(Boolean).length : 0} refs>`
+              : k === 'state'
+                ? '<state>'
+                : v,
+          ]),
+        ),
         status: c.res.status,
         ms: Date.now() - started,
       });
@@ -902,8 +911,8 @@ export function createApp(deps: AppDeps): Hono {
       };
     }
     try {
-      const open = await resolveOpenContext({ tmdb, memory, ratings: ratings as never, getCachedSynopsis: (t, i) => synopsisService.getCached(t, i), getCachedVibes: (t, i) => vibesService.getCached(t, i) }, state, c.req.raw.signal).catch(() => ({ block: '', titleName: null, titleRef: null, type: null, genres: [], personName: null, summary: {} } as Awaited<ReturnType<typeof resolveOpenContext>>));
-      const suggestions = await suggestionsService.getSuggestions({ state, entries: memory.list(), open });
+      const open = await resolveOpenContext({ tmdb, memory, ratings: ratings as never, getCachedSynopsis: (t, i) => synopsisService.getCached(t, i), getCachedVibes: (t, i) => getAnyCachedVibes(t, i) }, state, c.req.raw.signal).catch(() => ({ block: '', titleName: null, titleRef: null, type: null, genres: [], personName: null, summary: {} } as Awaited<ReturnType<typeof resolveOpenContext>>));
+      const suggestions = await suggestionsService.getSuggestions({ state, entries: memory.list(), open }, c.req.raw.signal);
       return c.json({ suggestions });
     } catch {
       return c.json({ suggestions: [] });

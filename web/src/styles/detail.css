@@ -1,6 +1,8 @@
 .detail {
   position: fixed;
-  top: 20px;
+  /* Starts below the header so Galaxy / Vault / Library / Search stay
+     visible and clickable while a title is open. */
+  top: 88px;
   right: 20px;
   bottom: 20px;
   width: min(390px, calc(100vw - 40px));
@@ -675,6 +677,12 @@
 .status-skel-bar {
   width: 150px;
   height: 12px;
+}
+
+@media (max-width: 1024px) {
+  .detail {
+    top: 80px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

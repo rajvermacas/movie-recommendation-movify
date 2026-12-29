@@ -25,6 +25,7 @@ type Props = {
   onOpenChat: () => void;
   onReset: () => void;
   onBack: () => void;
+  undoNotice?: { title: string; label: string; busy: boolean; onUndo: () => void } | null;
 };
 
 export function PromptDock({
@@ -50,6 +51,7 @@ export function PromptDock({
   onOpenChat,
   onReset,
   onBack,
+  undoNotice = null,
 }: Props) {
   const showPersonShimmer = useDelayedFlag(personLoading, 120);
   const about = useAbout();
@@ -99,6 +101,23 @@ export function PromptDock({
               Reset
             </button>
           )}
+        </div>
+      )}
+
+      {undoNotice && (
+        <div className="undo-notice" role="status">
+          <span>
+            <strong>{undoNotice.title}</strong> · {undoNotice.label}
+          </span>
+          <button
+            type="button"
+            className="reset-btn"
+            disabled={undoNotice.busy}
+            aria-label={`Undo change for ${undoNotice.title}`}
+            onClick={undoNotice.onUndo}
+          >
+            Undo
+          </button>
         </div>
       )}
 

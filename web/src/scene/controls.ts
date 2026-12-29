@@ -102,7 +102,45 @@ export class GlobeControls {
     this.bind();
   }
 
-  private applyScreenDelta(dYaw: number, dPitch: number): void {
+  get isGliding(): boolean {
+    return this.glide !== null;
+  }
+
+  private glide: { from: THREE.Quaternion; to: THREE.Quaternion; t: number; dur: number } | null =
+    null;
+  private distVel = 0;
+
+  /**
+   * Smoothly glide the globe to an absolute orientation (focus a card,
+   * reset to front). Ease-in-out over a duration scaled by the angle, by
+   * real elapsed time, so the first frame never teleports like an
+   * exponential slerp toward a jumped target would.
+   */
+  private startGlide(to: THREE.Quaternion): void {
+    const angle = this.globeQuat.angleTo(to);
+    this.targetQuat.copy(to);
+    if (angle < 0.002) {
+      this.globeQuat.copy(to);
+      this.glide = null;
+      return;
+    }
+    const durScale = this.deps.isReduced() ? 0.45 : 1;
+    const dur = Math.max(0.55, Math.min(1.15, 0.5 + angle * 0.55)) * durScale;
+    this.glide = {
+      from: this.globeQuat.clone(),
+      to: to.clone(),
+      t: 0,
+      dur: Math.max(0.12, dur),
+    };
+  }
+
+  private applyScreenDelta(dYaw: number, dPitch: number, fromAuto = false): void {
+    if (this.glide && (dYaw !== 0 || dPitch !== 0)) {
+      if (fromAuto) return; // idle auto-spin never interrupts a glide
+      // User input takes over from the current visual orientation.
+      this.targetQuat.copy(this.globeQuat);
+      this.glide = null;
+    }
     if (dYaw !== 0) {
       this.qH.setFromAxisAngle(SCREEN_UP, dYaw);
       this.targetQuat.premultiply(this.qH);
@@ -162,12 +200,14 @@ export class GlobeControls {
     this.targetQuat.premultiply(this.qDelta).normalize();
     this.velRot = 0;
     this.velPitch = 0;
+    this.startGlide(this.targetQuat);
   }
 
   resetFront(): void {
     this.targetQuat.identity();
     this.velRot = 0;
     this.velPitch = 0;
+    this.startGlide(IDENTITY_QUAT);
   }
 
   private updatePointer(e: PointerEvent): void {
@@ -178,7 +218,7 @@ export class GlobeControls {
     this.pointerTargetStrength = Math.max(0, 1 - this.pointerNdc.length() * 0.75);
   }
 
-  private pickAt(): string | null {
+  private pickAt(forClick = false): string | null {
     this.raycaster.setFromCamera(this.pickVec.copy(this.pointerNdc), this.deps.camera);
     this.hits.length = 0;
     this.raycaster.intersectObjects(this.deps.getActiveMeshes(), false, this.hits);
@@ -186,7 +226,15 @@ export class GlobeControls {
       const key = this.hits[i].object.userData.key as string | undefined;
       if (!key) continue;
       const c = this.deps.getCardByKey(key);
-      if (c && !c.swapFlipping && c.targetOpacity > 0.3 && c.op > 0.25) return key;
+      if (!c || c.key !== key) continue;
+      if (forClick) {
+        // Clicks work right after load: painted, fading-in and even
+        // not-yet-painted posters open (details load by id). A poster
+        // mid swap-out still shows its current title, so it may open too.
+        if (c.targetOpacity > 0.15 && (c.op > 0.08 || c.texReady || c.awaitingPaint)) return key;
+      } else if (!c.swapFlipping && c.texReady && c.targetOpacity > 0.3 && c.op > 0.25) {
+        return key;
+      }
     }
     return null;
   }
@@ -235,21 +283,43 @@ export class GlobeControls {
 
     const idle = !this.dragging && !this.pinching && !keysActive && nowMs - this.lastInputAt > 3000;
     const smallSet = this.deps.isSmallSet();
-    if (idle && !panelOpen && smallSet) {
-      // Keep 1-5 title sets front-facing gently when idle instead of leaving them behind the orb
-      this.targetQuat.slerp(IDENTITY_QUAT, 1 - Math.exp(-1.1 * realDt)).normalize();
+    if (idle && !panelOpen && smallSet && !this.glide) {
+      // Keep 1-5 title sets front-facing gently when idle instead of leaving
+      // them behind the orb (glide, never a snap).
+      if (this.globeQuat.angleTo(IDENTITY_QUAT) > 0.02) this.startGlide(IDENTITY_QUAT);
     }
     // No vertical spring back to level for globes: stays where user left it; auto-spin turns about screen UP
     const canAuto = !reduced && !smallSet && !this.hoveredKey && idle && !panelOpen;
     this.autoBlend +=
       ((canAuto ? 1 : 0) - this.autoBlend) * (1 - Math.exp(-(canAuto ? 1.1 : 6) * realDt));
     if (this.autoBlend > 0.001) {
-      this.applyScreenDelta(0.07 * this.autoBlend * realDt, 0);
+      this.applyScreenDelta(0.07 * this.autoBlend * realDt, 0, true);
     }
 
-    const kQuat = 1 - Math.exp(-(reduced ? 22 : 10) * realDt);
-    this.globeQuat.slerp(this.targetQuat, kQuat).normalize();
-    this.dist += (this.targetDist - this.dist) * (1 - Math.exp(-6.5 * realDt));
+    if (this.glide) {
+      const g = this.glide;
+      g.t += realDt / g.dur;
+      const p = Math.min(1, g.t);
+      const e = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+      this.globeQuat.slerpQuaternions(g.from, g.to, e).normalize();
+      if (p >= 1) this.glide = null;
+    } else {
+      const kQuat = 1 - Math.exp(-(reduced ? 22 : 10) * realDt);
+      this.globeQuat.slerp(this.targetQuat, kQuat).normalize();
+    }
+    // Critically damped zoom spring (zero initial velocity on target jumps).
+    {
+      const omegaD = reduced ? 14 : 6.5;
+      const acc =
+        (this.targetDist - this.dist) * omegaD * omegaD - this.distVel * 2 * omegaD;
+      this.distVel += acc * realDt;
+      this.dist += this.distVel * realDt;
+      const m = metrics;
+      if (this.dist < m.distMin * 0.7) {
+        this.dist = m.distMin * 0.7;
+        this.distVel = 0;
+      }
+    }
 
     this.pointerStrength +=
       (this.pointerTargetStrength - this.pointerStrength) * (1 - Math.exp(-4 * dt));
@@ -389,7 +459,7 @@ export class GlobeControls {
       if (!wasDragged && !wasPinch && !cancelled) {
         this.updatePointer(e);
         this.deps.scene.updateMatrixWorld();
-        const key = this.pickAt();
+        const key = this.pickAt(true);
         if (key) {
           const card = this.deps.getCardByKey(key);
           if (card) this.deps.onSelectTitle(card.item);

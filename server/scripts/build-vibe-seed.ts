@@ -12,6 +12,7 @@ import {
   VIBE_KEYWORD_TERMS,
   VIBES_PROMPT_VERSION,
   createVibesService,
+  isVibeId,
   vibeRefKey,
 } from '../src/vibes.ts';
 import type { VibeId, VibeTagInput } from '../src/vibes.ts';
@@ -27,8 +28,8 @@ import type { VibeId, VibeTagInput } from '../src/vibes.ts';
 const SERVER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT_PATH = resolve(SERVER_DIR, 'data-seed', 'vibes.json');
 const MAX_UNIQUE = 1300;
-const TARGET_PER_VIBE = 25;
-const MIN_PER_VIBE = 14;
+const TARGET_PER_VIBE = 30;
+const MIN_PER_VIBE = 24;
 
 type SeedEntry = {
   type: MediaType;
@@ -109,6 +110,24 @@ async function main(): Promise<void> {
     e.lead === vibe || e.supporting.some((s) => s.id === vibe && s.strength >= 0.5);
   const confirmedCount = (vibe: VibeId) => [...entries.values()].filter((e) => matchesVibe(e, vibe)).length;
 
+  const vibesArg = process.argv.find((a) => a.startsWith('--vibes='))?.slice('--vibes='.length);
+  const namedVibes = (vibesArg ? vibesArg.split(',').map((s) => s.trim()).filter(Boolean) : []) as VibeId[];
+  for (const n of namedVibes) {
+    if (!isVibeId(n)) {
+      console.error(`FAIL: unknown vibe "${n}" in --vibes. Use ids from src/vibes.ts.`);
+      process.exitCode = 1;
+      return;
+    }
+  }
+  const namedSet = new Set<VibeId>(namedVibes);
+  const startSize = entries.size;
+  const runCap = namedVibes.length > 0 ? startSize + 250 : Math.max(MAX_UNIQUE, entries.size);
+  const targetVibes: VibeId[] =
+    namedVibes.length > 0
+      ? [...new Set([...namedVibes, ...VIBES.filter((v) => confirmedCount(v.id) < MIN_PER_VIBE).map((v) => v.id)])]
+      : VIBES.map((v) => v.id);
+  const targetFor = (vibe: VibeId) => (namedSet.has(vibe) ? 30 : TARGET_PER_VIBE);
+
   let stoppedForRateLimit = false;
   let consecutiveRate = 0;
   const noteError = (err: unknown) => {
@@ -141,8 +160,9 @@ async function main(): Promise<void> {
   };
 
   let suggestionCalls = 0;
-  for (const vibeEntry of VIBES) {
+  for (const vibeId of targetVibes) {
     if (stoppedForRateLimit) break;
+    const vibeEntry = VIBES.find((v) => v.id === vibeId)!;
     const vibe = vibeEntry.id;
     // Definition examples.
     for (const exampleTitle of vibeEntry.examples) {
@@ -276,11 +296,11 @@ async function main(): Promise<void> {
       .map((c) => c.card);
 
   // Pass 1: reach the per-vibe target first (fair across vibes).
-  for (const vibeEntry of VIBES) {
-    if (stoppedForRateLimit || entries.size >= MAX_UNIQUE) break;
-    const vibe = vibeEntry.id;
+  for (const vibeId of targetVibes) {
+    if (stoppedForRateLimit || entries.size >= runCap) break;
+    const vibe = vibeId;
     let pool = byVibeCandidates(vibe);
-    while (confirmedCount(vibe) < TARGET_PER_VIBE && pool.length > 0 && !stoppedForRateLimit && entries.size < MAX_UNIQUE) {
+    while (confirmedCount(vibe) < targetFor(vibe) && pool.length > 0 && !stoppedForRateLimit && entries.size < runCap) {
       const slice = pool.slice(0, 20);
       await tagCards(slice);
       pool = byVibeCandidates(vibe);
@@ -289,21 +309,21 @@ async function main(): Promise<void> {
   }
 
   // Pass 2: fill remaining candidate budget by popularity.
-  if (!stoppedForRateLimit) {
+  if (!stoppedForRateLimit && namedVibes.length === 0) {
     const rest = [...candidates.values()]
       .filter((c) => !entries.has(vibeRefKey(c.card.type, c.card.id)))
       .sort((a, b) => b.card.votes - a.card.votes)
       .map((c) => c.card);
-    for (let i = 0; i < rest.length && entries.size < MAX_UNIQUE && !stoppedForRateLimit; i += 20) {
+    for (let i = 0; i < rest.length && entries.size < runCap && !stoppedForRateLimit; i += 20) {
       await tagCards(rest.slice(i, i + 20));
     }
   }
 
   // Top up vibes below the minimum with deeper discover pages.
-  for (const vibeEntry of VIBES) {
-    if (stoppedForRateLimit || entries.size >= MAX_UNIQUE) break;
-    const vibe = vibeEntry.id;
-    for (let page = 2; page <= 4 && confirmedCount(vibe) < MIN_PER_VIBE && !stoppedForRateLimit; page += 1) {
+  for (const vibeId of targetVibes) {
+    if (stoppedForRateLimit || entries.size >= runCap) break;
+    const vibe = vibeId;
+    for (let page = 2; page <= 8 && confirmedCount(vibe) < targetFor(vibe) && !stoppedForRateLimit && entries.size < runCap; page += 1) {
       try {
         const terms = VIBE_KEYWORD_TERMS[vibe] ?? [];
         const keywordIds: number[] = [];
@@ -339,7 +359,7 @@ async function main(): Promise<void> {
   save();
   const counts = VIBES.map((v) => ({ vibe: v.id, confirmed: confirmedCount(v.id) }));
   const deficient = counts.filter((c) => c.confirmed < MIN_PER_VIBE);
-  console.log(`\nseed entries: ${entries.size} (cap ${MAX_UNIQUE})`);
+  console.log(`\nseed entries: ${entries.size} (run cap ${runCap}, new ${entries.size - startSize})`);
   console.log(`per-vibe confirmed min=${Math.min(...counts.map((c) => c.confirmed))} max=${Math.max(...counts.map((c) => c.confirmed))}`);
   if (deficient.length > 0) console.log(`below ${MIN_PER_VIBE}: ${deficient.map((c) => `${c.vibe}=${c.confirmed}`).join(', ')}`);
   console.log(`AI tagging batches: ${batchCalls}, suggestion calls: ${suggestionCalls}, tokens in=${tokensIn} out=${tokensOut}`);

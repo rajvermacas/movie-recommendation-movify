@@ -61,11 +61,12 @@ export class MovifyScene {
     aspect: window.innerWidth / Math.max(1, window.innerHeight),
     mobile: window.innerWidth <= 720,
     spread: 1,
-    baseDist: 23,
+    baseDist: 25,
     distMin: 18.4,
     distMax: 31.74,
     compY: 1.0,
     posterScaleBase: 1.36,
+    fitRadius: 10,
   };
 
   private currentTitles: StageTitle[] = [];
@@ -218,6 +219,11 @@ export class MovifyScene {
           totalPitch: Number(this.controls.totalPitch.toFixed(4)),
           dist: Number(this.controls.dist.toFixed(3)),
           targetDist: Number(this.controls.targetDist.toFixed(3)),
+          gliding: this.controls.isGliding,
+          baseDist: Number(this.metrics.baseDist.toFixed(2)),
+          fitRadius: Number(this.metrics.fitRadius.toFixed(2)),
+          spread: Number(this.metrics.spread.toFixed(3)),
+          posterScaleBase: Number(this.metrics.posterScaleBase.toFixed(2)),
           spinCharge: Number(this.spinCharge.toFixed(4)),
           spinSpeed: Number(this.spinTracker.speedRadPerSec.toFixed(3)),
           spinTriggers: this.spinTracker.triggerCount,
@@ -548,16 +554,21 @@ export class MovifyScene {
     const reduced = this.reduced.matches;
     const motion = reduced ? 0.12 : 1;
     this.elapsed += dt * motion;
+    // Cap the step used by every animation integrator: a single long frame
+    // (texture upload stall, GC) slows motion briefly instead of moving
+    // posters by many frames' worth in one frame. Normal-rate motion is
+    // unaffected and stays frame-rate independent.
+    const sdt = Math.min(realDt, 0.05);
     let introMix = 1;
     if (this.introActive) {
-      this.introElapsed += realDt;
+      this.introElapsed += sdt;
       const p = Math.min(1, this.introElapsed / 1.4);
       introMix = 1 - Math.pow(1 - p, 3);
       if (p >= 1) this.introActive = false;
     }
 
-    this.controls.step(realDt, dt);
-    this.spinTracker.tick(now, realDt);
+    this.controls.step(sdt, dt);
+    this.spinTracker.tick(now, sdt);
 
     const panelOpen = Boolean(this.selectedKey);
     const selectedCard = this.selectedKey ? this.cardManager.cards.get(this.selectedKey) : undefined;
@@ -565,7 +576,7 @@ export class MovifyScene {
       metrics: this.metrics,
       dist: this.controls.dist,
       introMix,
-      realDt,
+      realDt: sdt,
       reduced,
       panelOpen,
       panelFocus: this.controls.panelFocus,
@@ -580,7 +591,7 @@ export class MovifyScene {
     this.atmosphere.update(this.elapsed, dt, motion, reduced, mood);
     this.heroBlob.update({
       elapsed: this.elapsed,
-      realDt,
+      realDt: sdt,
       splash: this.splash,
       pointerInside: this.controls.pointerInside,
       pointerStrength: this.controls.pointerStrength,
@@ -603,7 +614,7 @@ export class MovifyScene {
       selectedKey: this.selectedKey,
     });
     this.cardManager.updateVisuals({
-      realDt,
+      realDt: sdt,
       elapsed: this.elapsed,
       introActive: this.introActive,
       introElapsed: this.introElapsed,

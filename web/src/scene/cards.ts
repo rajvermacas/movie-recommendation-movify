@@ -98,8 +98,6 @@ function easeInOut(p: number): number {
   return p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
 }
 
-/** Vertical flattening of the poster sphere. */
-const Y_FLATTEN = 0.48;
 
 export class PosterCardManager {
   readonly cards = new Map<string, CardRecord>();
@@ -175,6 +173,7 @@ export class PosterCardManager {
       pooled.swapT = 0;
       pooled.awaitingPaint = true;
       pooled.paintQueued = false;
+      pooled.vel.set(0, 0, 0);
       pooled.hasRealPoster = false;
       pooled.posterUrlAttempted = null;
       pooled.op = 0;
@@ -229,6 +228,7 @@ export class PosterCardManager {
       bobPhase: 0,
       bobSpeed: 0.4,
       targetPos: new THREE.Vector3(),
+      vel: new THREE.Vector3(),
       introStart: new THREE.Vector3(0, compY, 0),
       targetYaw: 0,
       targetOpacity: 1,
@@ -609,10 +609,9 @@ export class PosterCardManager {
         rec.bobSpeed = 0.32 + seeded(rank * 41 + 6) * 0.35;
         assignCardPosition(rec, rank, Math.max(finalCount, 1), mode, compY);
         if (opts.globeQuat) {
-          rec.mesh.position
-            .copy(rec.localPos)
-            .applyQuaternion(opts.globeQuat);
-          rec.mesh.position.y = compY + rec.mesh.position.y * 0.48;
+          rec.mesh.position.copy(rec.localPos).applyQuaternion(opts.globeQuat);
+          rec.mesh.position.y += compY;
+          rec.vel.set(0, 0, 0);
         } else {
           rec.mesh.position.copy(rec.introStart);
         }
@@ -1002,7 +1001,7 @@ export class PosterCardManager {
   refreshIntroStarts(compY: number): void {
     for (const c of this.list) {
       const m = 3.0 / Math.max(1, c.localPos.length());
-      c.introStart.set(c.localPos.x * m, compY + c.localPos.y * m * 0.55, c.localPos.z * m);
+      c.introStart.set(c.localPos.x * m, compY + c.localPos.y * m, c.localPos.z * m);
     }
   }
 
@@ -1023,23 +1022,21 @@ export class PosterCardManager {
       this.quatDelta = 1;
       this.hasPrevQuat = true;
     }
-    // Rotate current mesh positions by this frame's globe delta so the
-    // visual follows user rotation directly; the per-frame glide cap in
-    // updateVisuals then only limits re-layout/bob residuals, which makes
-    // the cap safe to apply at all times (also mid-drag).
+    // Rotate current mesh positions (and spring velocities) by this frame's
+    // globe delta so the visual follows user rotation directly. The sphere
+    // is a true sphere (no flattening), so this is a plain rigid rotation
+    // about the centre: posters land exactly on target with no creep after
+    // the spin ends, in every orientation.
     if (this.quatDelta > 0.00001) {
       this.dqInv.copy(this.prevQuat).invert();
       this.dqQuat.copy(params.globeQuat).multiply(this.dqInv);
       this.centreTmp.set(0, params.compY, 0);
       for (let i = 0; i < this.list.length; i++) {
-        const m = this.list[i].mesh;
-        // The layout is flattened vertically: rotate in sphere space, or
-        // posters land off target and creep up/down after the spin ends.
-        m.position.sub(this.centreTmp);
-        m.position.y /= Y_FLATTEN;
-        m.position.applyQuaternion(this.dqQuat);
-        m.position.y *= Y_FLATTEN;
-        m.position.add(this.centreTmp);
+        const c = this.list[i];
+        c.mesh.position.sub(this.centreTmp);
+        c.mesh.position.applyQuaternion(this.dqQuat);
+        c.mesh.position.add(this.centreTmp);
+        c.vel.applyQuaternion(this.dqQuat);
       }
     }
     this.prevQuat.copy(params.globeQuat);
@@ -1051,11 +1048,7 @@ export class PosterCardManager {
       this.scratch2.copy(this.scratch);
       const localLen = Math.max(0.001, this.scratch2.length());
 
-      c.targetPos.set(
-        this.scratch.x,
-        params.compY + this.scratch.y * Y_FLATTEN + bob,
-        this.scratch.z,
-      );
+      c.targetPos.set(this.scratch.x, params.compY + this.scratch.y + bob, this.scratch.z);
       const aHoriz = Math.atan2(this.scratch2.x, this.scratch2.z);
       const yaw = aHoriz * 0.3;
       let haze = (1 - this.scratch2.z / localLen) / 2;
@@ -1093,7 +1086,10 @@ export class PosterCardManager {
     }
     for (let i = 0; i < this.list.length; i++) {
       const c = this.list[i];
-      if ((c.targetOpacity > 0.02 || c.op > 0.02) && !c.awaitingPaint) {
+      // Include not-yet-painted records so their posters are clickable
+      // immediately after load (raycast ignores mesh.visible; the click
+      // picker in controls decides what is acceptable).
+      if ((c.targetOpacity > 0.02 || c.op > 0.02) && c.key) {
         this.activeMeshes.push(c.mesh);
       }
     }
@@ -1116,9 +1112,17 @@ export class PosterCardManager {
     this.uploadsThisFrame = 0;
     this.processSwaps(params.realDt);
     this.processPaintQueue();
-    const kPos = 1 - Math.exp(-5.5 * params.realDt);
     const kVis = 1 - Math.exp(-6 * params.realDt);
     const kHover = 1 - Math.exp(-11 * params.realDt);
+    // Critically damped spring toward the target: velocity starts at zero
+    // on every re-layout (set/person/back changes) so posters glide with no
+    // first-frame jump, integrated by real elapsed time (frame-rate
+    // independent). Globe rotation itself was already applied directly to
+    // position+velocity in computeTargets, so the spring only carries the
+    // re-layout/bob residual.
+    const omega = params.reduced ? 12 : 3.4;
+    const springSteps = Math.max(1, Math.min(24, Math.ceil(params.realDt / 0.008)));
+    const sh = params.realDt / springSteps;
 
     for (let i = 0; i < this.list.length; i++) {
       const c = this.list[i];
@@ -1127,25 +1131,13 @@ export class PosterCardManager {
         const lp = Math.min(1, Math.max(0, (params.introElapsed - (i % 6) * 0.05) / 1.05));
         introEase = 1 - Math.pow(1 - lp, 3);
         c.mesh.position.lerpVectors(c.introStart, c.targetPos, introEase);
+        c.vel.set(0, 0, 0);
       } else {
-        this.posTmp.copy(c.mesh.position);
-        c.mesh.position.lerp(c.targetPos, kPos);
-        {
-          // Cap residual glide (re-layout/bob) at a few px/frame; globe
-          // rotation itself was already applied directly in computeTargets.
-          const dx = c.mesh.position.x - this.posTmp.x;
-          const dy = c.mesh.position.y - this.posTmp.y;
-          const dz = c.mesh.position.z - this.posTmp.z;
-          const len = Math.hypot(dx, dy, dz);
-          const cap = 0.055;
-          if (len > cap) {
-            const k = cap / len;
-            c.mesh.position.set(
-              this.posTmp.x + dx * k,
-              this.posTmp.y + dy * k,
-              this.posTmp.z + dz * k,
-            );
-          }
+        for (let s = 0; s < springSteps; s++) {
+          this.posTmp.copy(c.targetPos).sub(c.mesh.position);
+          c.vel.addScaledVector(this.posTmp, omega * omega * sh);
+          c.vel.addScaledVector(c.vel, -2 * omega * sh);
+          c.mesh.position.addScaledVector(c.vel, sh);
         }
       }
       c.op += (c.targetOpacity - c.op) * kVis;

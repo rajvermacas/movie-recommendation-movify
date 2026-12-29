@@ -143,33 +143,83 @@ function buildPrompt(input: SuggestionsContextInput): { system: string; prompt: 
 export function createSuggestionsService(deps: SuggestionsDeps) {
   const timeoutMs = deps.timeoutMs ?? 12_000;
   const inFlight = new Map<string, Promise<string[]>>();
+  const failures = new Map<string, number>();
+  let activeCalls = 0;
+  const slotWaiters: Array<() => void> = [];
 
-  async function generate(input: SuggestionsContextInput): Promise<string[]> {
+  async function acquireSlot(signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return false;
+    while (activeCalls >= 2) {
+      const acquired = await new Promise<boolean>((resolve) => {
+        const onAbort = () => resolve(false);
+        signal?.addEventListener('abort', onAbort, { once: true });
+        slotWaiters.push(() => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve(!signal?.aborted);
+        });
+      });
+      if (!acquired) return false;
+    }
+    activeCalls += 1;
+    return true;
+  }
+
+  function releaseSlot(): void {
+    activeCalls -= 1;
+    const next = slotWaiters.shift();
+    if (next) next();
+  }
+
+  async function generate(input: SuggestionsContextInput, signal?: AbortSignal): Promise<string[]> {
     const key = `suggestions-v1:${hash(fingerprint(input))}`;
     const cached = cacheGet<string[]>(deps.db, key);
     if (cached) return sanitizeSuggestions(cached, forbiddenTitlesFrom(input.entries));
+    const lastFailure = failures.get(key);
+    if (lastFailure !== undefined && Date.now() - lastFailure < 30_000) return [];
     const { system, prompt } = buildPrompt(input);
     let model: LanguageModel;
-    try { model = deps.modelFactory(`suggestions:${hash(key)}`); } catch { return []; }
+    try { model = deps.modelFactory(`suggestions:${hash(key)}`); } catch { failures.set(key, Date.now()); return []; }
+    if (!(await acquireSlot(signal))) return [];
     try {
-      const generation = generateText({ model, system, prompt, maxOutputTokens: 2000, providerOptions: deps.providerOptions });
+      const timeoutSignal = AbortSignal.timeout(timeoutMs);
+      const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+      const generation = generateText({ model, system, prompt, maxOutputTokens: 2000, abortSignal: combined, providerOptions: deps.providerOptions });
       generation.catch(() => {});
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Suggestions timed out')), timeoutMs); });
       let text: string;
-      try { ({ text } = await Promise.race([generation, timeout])); } finally { if (timer) clearTimeout(timer); }
+      let onAbort: (() => void) | undefined;
+      const aborted = signal
+        ? new Promise<never>((_, reject) => {
+            onAbort = () => reject(signal.reason instanceof Error ? signal.reason : new Error('Aborted'));
+            if (signal.aborted) onAbort();
+            else signal.addEventListener('abort', onAbort, { once: true });
+          })
+        : null;
+      try {
+        ({ text } = await Promise.race(aborted ? [generation, timeout, aborted] : [generation, timeout]));
+      } finally {
+        if (timer) clearTimeout(timer);
+        if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+      }
       const suggestions = sanitizeSuggestions(parseSuggestionsText(text), forbiddenTitlesFrom(input.entries));
       if (suggestions.length > 0) cacheSet(deps.db, key, suggestions, TTL_MS);
+      failures.delete(key);
       return suggestions;
-    } catch { return []; }
+    } catch {
+      failures.set(key, Date.now());
+      return [];
+    } finally {
+      releaseSlot();
+    }
   }
 
   return {
-    getSuggestions(input: SuggestionsContextInput): Promise<string[]> {
+    getSuggestions(input: SuggestionsContextInput, signal?: AbortSignal): Promise<string[]> {
       const key = hash(fingerprint(input));
       const existing = inFlight.get(key);
       if (existing) return existing;
-      const promise = generate(input).finally(() => { if (inFlight.get(key) === promise) inFlight.delete(key); });
+      const promise = generate(input, signal).finally(() => { if (inFlight.get(key) === promise) inFlight.delete(key); });
       inFlight.set(key, promise);
       return promise;
     },

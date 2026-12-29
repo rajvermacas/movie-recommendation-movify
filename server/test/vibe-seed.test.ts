@@ -76,8 +76,8 @@ describe('vibe seed loading', () => {
     assert.equal(res.category.vibe, 'mystery');
   });
 
-  it('falls back to discover when the seed has fewer than 12 for the vibe', async () => {
-    const seed = loadVibeSeedFrom(seedFile([entry(1, 'mystery'), entry(2, 'mystery')]));
+  it('falls back to discover when the seed has no titles for the vibe', async () => {
+    const seed = loadVibeSeedFrom(seedFile([entry(1, 'wild'), entry(2, 'wild')]));
     const pool: TitleCard[] = Array.from({ length: 6 }, (_, i) => ({
       id: 200 + i,
       type: 'movie',

@@ -66,6 +66,7 @@ export type CardRecord = {
   bobPhase: number;
   bobSpeed: number;
   targetPos: THREE.Vector3;
+  vel: THREE.Vector3;
   introStart: THREE.Vector3;
   targetYaw: number;
   targetOpacity: number;
@@ -104,6 +105,7 @@ export type LayoutMetrics = {
   distMax: number;
   compY: number;
   posterScaleBase: number;
+  fitRadius: number;
 };
 
 export const CARD_W = 1.62;

@@ -10,7 +10,7 @@ export function DebugDownload({ compact = false }: { compact?: boolean }) {
       <p style={{ fontSize: 12, margin: '0 0 6px' }}>Debug logs help fix problems. Includes your searches and chat messages. No keys or passwords. Saved only on this computer.</p>
       <label style={{ display: 'block', fontSize: 12, marginBottom: 6 }}>
         What went wrong? (optional)
-        <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. posters froze after spin" style={{ display: 'block', width: '100%', marginTop: 4 }} />
+        <input className="debug-input" type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. posters froze after spin" />
       </label>
       <button type="button" className="reset-btn" onClick={() => { const f = downloadDebugLogs(note); setDone(f); }}>
         Download debug logs

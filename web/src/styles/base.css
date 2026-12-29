@@ -98,18 +98,23 @@ body,
   display: inline-flex;
   align-items: baseline;
   gap: 3px;
-  border: 0;
-  background: none;
+  /* Soft pill so the logo stays readable when a zoomed poster passes behind it. */
+  border: 1px solid var(--line);
+  background: var(--glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-radius: 999px;
+  box-shadow: var(--shadow);
   color: var(--ink);
   font-family: var(--display);
   font-size: 34px;
   font-weight: 600;
   letter-spacing: -0.045em;
   line-height: 1;
-  padding: 5px 4px;
+  padding: 8px 16px 9px 15px;
   cursor: pointer;
   flex: none;
-  text-shadow: 0 2px 16px rgba(255, 255, 255, 0.45);
+  white-space: nowrap;
 }
 
 .logo .dot {
@@ -196,6 +201,12 @@ body,
 
 body.detail-open .bottom-dock.chat-docked {
   left: calc(380px + (100vw - 380px - 410px) / 2);
+}
+
+/* With the title card open (and chat closed), centre the dock in the area
+   left of the card so the prompt pill never slides underneath it. */
+body.detail-open .bottom-dock:not(.chat-docked) {
+  left: calc((100vw - 410px) / 2);
 }
 
 .status {
@@ -323,6 +334,15 @@ body.detail-open .bottom-dock.chat-docked {
   color: var(--ink-muted);
   letter-spacing: 0.02em;
   text-align: center;
+  /* Soft pill: readable over zoomed posters, only as wide as the text. */
+  background: var(--glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 5px 14px;
+  box-shadow: 0 6px 18px rgba(20, 33, 61, 0.08);
+  max-width: 100%;
 }
 
 .taste-line {
@@ -331,6 +351,14 @@ body.detail-open .bottom-dock.chat-docked {
   color: var(--ink-muted);
   letter-spacing: 0.01em;
   text-align: center;
+  background: var(--glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 5px 14px;
+  box-shadow: 0 6px 18px rgba(20, 33, 61, 0.08);
+  max-width: 100%;
 }
 
 .badge-layer {
@@ -431,6 +459,67 @@ body.detail-open .bottom-dock.chat-docked {
   font-size: 11px;
   color: var(--ink-muted);
   letter-spacing: 0.01em;
+  background: var(--glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 5px 12px;
+  box-shadow: 0 6px 18px rgba(20, 33, 61, 0.08);
+}
+
+/* "Added to Loved · Undo" notice near the prompt */
+.undo-notice {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  padding: 7px 8px 7px 16px;
+  border-radius: 999px;
+  background: var(--glass-strong);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  font-size: 12.5px;
+  color: var(--ink-muted);
+  animation: section-in 0.2s ease both;
+}
+
+.undo-notice span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.undo-notice span strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Debug-log note input (My library), styled like the other pill inputs */
+.debug-input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--glass-strong);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.debug-input:focus {
+  outline: none;
+  border-color: var(--blue);
+}
+
+.debug-input::placeholder {
+  color: var(--ink-faint);
 }
 
 .undo-btn {

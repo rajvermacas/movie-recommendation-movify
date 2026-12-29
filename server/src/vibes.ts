@@ -589,6 +589,7 @@ export function createVibesService(deps: VibesServiceDeps) {
   }
 
   const suggestionInFlight = new Map<VibeId, Promise<TitleCard[]>>();
+  const suggestionFailures = new Map<VibeId, number>();
 
   /**
    * Ask the model for well-known titles that strongly embody a vibe, then
@@ -603,6 +604,8 @@ export function createVibesService(deps: VibesServiceDeps) {
   ): Promise<TitleCard[]> {
     const existing = suggestionInFlight.get(vibe);
     if (existing) return existing;
+    const lastFailure = suggestionFailures.get(vibe);
+    if (lastFailure !== undefined && Date.now() - lastFailure < 60_000) return Promise.resolve([]);
     const promise = (async () => {
       const cacheKey = `vibe-suggestions:v1:${vibe}`;
       let suggestions = cacheGet<Array<{ title: string; year: number; type: MediaType }>>(deps.db, cacheKey);
@@ -620,6 +623,7 @@ export function createVibesService(deps: VibesServiceDeps) {
             prompt: `Vibe: ${vibe}. List 12 titles.`,
             // Reasoning tokens count towards this limit; the JSON is validated below.
             maxOutputTokens: 2000,
+            abortSignal: signal,
             providerOptions: deps.providerOptions,
           });
           generation.catch(() => {});
@@ -652,7 +656,9 @@ export function createVibesService(deps: VibesServiceDeps) {
             })
             .slice(0, 14);
           if (suggestions.length > 0) cacheSet(deps.db, cacheKey, suggestions, PERMANENT_TTL_MS);
+          suggestionFailures.delete(vibe);
         } catch {
+          suggestionFailures.set(vibe, Date.now());
           return [];
         }
       }

@@ -56,7 +56,9 @@ export function SearchPanel({
 
   useEffect(() => {
     if (open) {
+      // Select any previous query so typing replaces it instead of appending.
       inputRef.current?.focus();
+      inputRef.current?.select();
     } else {
       abortRef.current?.abort();
       setActiveIndex(-1);

@@ -136,6 +136,60 @@ export async function applyVibeConfirmation(
   signal?: AbortSignal,
 ): Promise<Map<string, TitleVibes>> {
   const sectionBuckets = buckets.filter((b) => b.section === view);
+  const collectCandidates = () => {
+    const collected: TitleCard[] = [];
+    const refs = new Set<string>();
+    const pointers = new Map<VibeBucket, number>(sectionBuckets.map((b) => [b, 0]));
+    let progressed = true;
+    while (progressed && collected.length < 80) {
+      progressed = false;
+      for (const bucket of sectionBuckets) {
+        const idx = pointers.get(bucket) ?? 0;
+        if (idx >= bucket.items.length) continue;
+        pointers.set(bucket, idx + 1);
+        progressed = true;
+        const card = bucket.items[idx]!;
+        const ref = `${card.type}:${card.id}`;
+        if (!refs.has(ref)) {
+          refs.add(ref);
+          collected.push(card);
+          if (collected.length >= 80) break;
+        }
+      }
+    }
+    return collected;
+  };
+  const filterBuckets = (tags: Map<string, TitleVibes>) => {
+    for (const bucket of buckets) {
+      if (bucket.section === view) {
+        bucket.items = bucket.items.filter((card) =>
+          vibeTagMatches(tags.get(`${card.type}:${card.id}`), vibe),
+        );
+      }
+    }
+  };
+
+  // Fast path: any seed/cached confirmed titles already in the buckets mean
+  // this request must not wait for AI at all. Answer from cache now and tag
+  // the rest in the background for the next call.
+  let candidates = collectCandidates();
+  const cachedTags = new Map<string, TitleVibes>();
+  for (const card of candidates) {
+    const tag = input.getCachedVibes?.(card.type, card.id);
+    if (tag) cachedTags.set(`${card.type}:${card.id}`, tag);
+  }
+  const cachedConfirmed = [...cachedTags.values()].filter((tag) => vibeTagMatches(tag, vibe)).length;
+  if (cachedConfirmed > 0) {
+    if (input.tagVibes) {
+      const missing = candidates.filter((c) => !cachedTags.has(`${c.type}:${c.id}`));
+      if (missing.length > 0) void input.tagVibes(missing, undefined).catch(() => {});
+    }
+    filterBuckets(cachedTags);
+    return cachedTags;
+  }
+
+  // Slow path (nothing cached yet): examples + suggestions join the buckets,
+  // then deadline-bounded tagging confirms what it can in time.
   const exampleCards = await resolveVibeExampleCards(input, vibe, signal);
   let suggestedCards: readonly TitleCard[] = [];
   if (input.suggestVibeTitles && Date.now() < deadline) {
@@ -167,34 +221,9 @@ export async function applyVibeConfirmation(
       target.items.unshift(card);
     }
   }
-  const candidates: TitleCard[] = [];
-  const candidateRefs = new Set<string>();
-  const pointers = new Map<VibeBucket, number>(sectionBuckets.map((b) => [b, 0]));
-  let progressed = true;
-  while (progressed && candidates.length < 80) {
-    progressed = false;
-    for (const bucket of sectionBuckets) {
-      const idx = pointers.get(bucket) ?? 0;
-      if (idx >= bucket.items.length) continue;
-      pointers.set(bucket, idx + 1);
-      progressed = true;
-      const card = bucket.items[idx]!;
-      const ref = `${card.type}:${card.id}`;
-      if (!candidateRefs.has(ref)) {
-        candidateRefs.add(ref);
-        candidates.push(card);
-        if (candidates.length >= 80) break;
-      }
-    }
-  }
+  candidates = collectCandidates();
   const tags = await tagCardsWithDeadline(input, candidates, deadline);
-  for (const bucket of buckets) {
-    if (bucket.section === view) {
-      bucket.items = bucket.items.filter((card) =>
-        vibeTagMatches(tags.get(`${card.type}:${card.id}`), vibe),
-      );
-    }
-  }
+  filterBuckets(tags);
   return tags;
 }
 

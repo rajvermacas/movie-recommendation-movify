@@ -6,6 +6,7 @@ import type {
   LibraryItem,
   LibraryTab,
   MoodName,
+  ReactionUndoItem,
   SearchResult,
   ShownTitle,
   StageTitle,
@@ -81,6 +82,15 @@ function shownToStage(item: ShownTitle): StageTitle {
   };
 }
 
+function undoNoticeLabel(item: ReactionUndoItem): string {
+  if (item.newState.loved && !item.prevState.loved) return 'Added to Loved';
+  if (item.newState.notForMe && !item.prevState.notForMe) return 'Marked Not for me';
+  if (item.newState.loved) return 'Added to Loved';
+  if (item.newState.notForMe) return 'Marked Not for me';
+  if (item.newState.watched && !item.prevState.watched) return 'Marked watched';
+  return 'Removed your rating';
+}
+
 function isMobileWidth(): boolean {
   return typeof window !== 'undefined' && window.innerWidth <= 720;
 }
@@ -119,6 +129,19 @@ export function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const searchBtnRef = useRef<HTMLButtonElement | null>(null);
   const libraryBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  // Below ~1200px the chat panel and title card never show together:
+  // opening one collapses the other (the prompt pill / posters reopen it).
+  const [narrowLayout, setNarrowLayout] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < 1200,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 1199px)');
+    const onChange = () => setNarrowLayout(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   // Live home refresh (Part E): debounced, stale answers ignored, deferred when showing chat/person
   const homeReqSeqRef = useRef(0);
@@ -289,6 +312,28 @@ export function App() {
     onCategoryWave,
   });
   const rx = useReactions(scheduleHomeRefresh);
+
+  // "Added to Loved · Undo" notice near the prompt, shown for ~8s per change.
+  const [undoNotice, setUndoNotice] = useState<{ title: string; label: string } | null>(null);
+  const undoNoticeTimerRef = useRef<number | null>(null);
+  const prevUndoLenRef = useRef(0);
+  useEffect(() => {
+    const len = rx.undoStack.length;
+    if (len > prevUndoLenRef.current && len > 0) {
+      const item = rx.undoStack[len - 1];
+      setUndoNotice({ title: item.title, label: undoNoticeLabel(item) });
+      if (undoNoticeTimerRef.current !== null) window.clearTimeout(undoNoticeTimerRef.current);
+      undoNoticeTimerRef.current = window.setTimeout(() => setUndoNotice(null), 8000);
+    } else if (len === 0) {
+      setUndoNotice(null);
+    }
+    prevUndoLenRef.current = len;
+  }, [rx.undoStack]);
+  useEffect(() => {
+    return () => {
+      if (undoNoticeTimerRef.current !== null) window.clearTimeout(undoNoticeTimerRef.current);
+    };
+  }, []);
 
   inSubsetRef.current = nav.subset.kind !== 'none';
   activeViewRef.current = nav.activeView;
@@ -656,7 +701,8 @@ export function App() {
   );
 
   const onOpenChatPrep = useCallback(() => {
-    if (isMobileWidth()) nav.closeDetail();
+    // Narrow layouts (incl. mobile): opening chat collapses the title card.
+    if (isMobileWidth() || window.innerWidth < 1200) nav.closeDetail();
   }, [nav]);
 
   const activePerson =
@@ -680,6 +726,15 @@ export function App() {
   });
 
   closeChatRef.current = () => chat.setChatOpen(false);
+
+  // Narrow-layout panel mutex: opening the title card collapses chat (and
+  // vice versa via onOpenChatPrep). Reopen chat from the prompt pill.
+  useEffect(() => {
+    if (narrowLayout && chat.chatOpen && nav.selectedItem) {
+      chat.setChatOpen(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [narrowLayout, chat.chatOpen, nav.selectedItem]);
 
   // Initial load
   const loadInitialData = useCallback(async () => {
@@ -729,13 +784,14 @@ export function App() {
 
   const openLibrary = useCallback(
     (tab: LibraryTab = 'loved') => {
+      nav.closeDetail();
       setSearchOpen(false);
       setLibraryTab(tab);
       setLibraryOpen(true);
       void rx.loadLibrary();
       void rx.loadTasteList();
     },
-    [rx.loadLibrary, rx.loadTasteList],
+    [nav, rx.loadLibrary, rx.loadTasteList],
   );
 
   const closeLibrary = useCallback(() => {
@@ -744,9 +800,10 @@ export function App() {
   }, []);
 
   const openSearch = useCallback(() => {
+    nav.closeDetail();
     setLibraryOpen(false);
     setSearchOpen(true);
-  }, []);
+  }, [nav]);
 
   const closeSearch = useCallback(() => {
     setSearchOpen(false);
@@ -923,7 +980,6 @@ export function App() {
     bannerError &&
       !(chat.chatOpen && chat.latestChatError && bannerError === chat.latestChatError),
   );
-  const lastUndo = rx.undoStack[rx.undoStack.length - 1] ?? null;
   const categoryEmpty =
     Boolean(currentCategory && !nav.categoryLoading && currentCategory.titles.length === 0);
 
@@ -1098,20 +1154,22 @@ export function App() {
             setMood('daylight');
           }}
           onBack={nav.handlePersonBack}
+          undoNotice={
+            undoNotice
+              ? {
+                  title: undoNotice.title,
+                  label: undoNotice.label,
+                  busy: rx.undoBusy,
+                  onUndo: () => {
+                    setUndoNotice(null);
+                    void rx.undoLastReaction();
+                  },
+                }
+              : null
+          }
         />
 
         <div className="corner-notes">
-          {lastUndo && (
-            <button
-              className="undo-btn"
-              type="button"
-              disabled={rx.undoBusy}
-              aria-label={`Undo change for ${lastUndo.title}`}
-              onClick={() => void rx.undoLastReaction()}
-            >
-              Undo
-            </button>
-          )}
           <div className="disclaimer">
             This product uses the TMDB API but is not endorsed or certified by TMDB.
           </div>

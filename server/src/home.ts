@@ -645,7 +645,7 @@ async function buildHomeFeedInternal(
             // Seed-first: with >=12 seeded titles for this vibe, answer from
             // memory at once and skip the discover fetch entirely.
             const seedCardsEarly = category?.vibe ? (input.seedCardsForVibe?.(category.vibe) ?? []) : [];
-            const seedReady = seedCardsEarly.length >= 12;
+            const seedReady = seedCardsEarly.length >= 1;
             const buckets: Bucket[] =
               category?.vibe && seedReady
                 ? []
@@ -744,64 +744,11 @@ async function buildHomeFeedInternal(
             titles = [...titles, ...fill.items].slice(0, limit);
             recycled = false;
 
-            // Still short for a vibe: AI suggestions verified against TMDB,
-            // tagged (deadline-bounded) and only confirmed ones may fill.
-            if (category?.vibe && titles.length < 12 && input.suggestVibeTitles) {
-              try {
-                const remaining = vibeDeadline - Date.now();
-                if (remaining > 0) {
-                  const suggestPromise = input.suggestVibeTitles(category.vibe, undefined);
-                  suggestPromise.catch(() => {});
-                  let timer: ReturnType<typeof setTimeout> | undefined;
-                  const timeout = new Promise<never>((_, reject) => {
-                    timer = setTimeout(() => reject(new Error('vibe suggestions deadline')), remaining);
-                  });
-                  let suggested: readonly TitleCard[] = [];
-                  try {
-                    suggested = await Promise.race([suggestPromise, timeout]);
-                  } catch {
-                    suggested = [];
-                  } finally {
-                    if (timer) clearTimeout(timer);
-                  }
-                  if (suggested.length > 0) {
-                    const tags2 = await tagCardsWithDeadline(input, suggested, vibeDeadline);
-                    for (const [ref, tag] of tags2) confirmedVibes.set(ref, tag);
-                    const rescored2 = scoreCandidates({
-                      loved: recResult.lovedProfiles,
-                      disliked: recResult.dislikedProfiles,
-                      directorWorks: recResult.directorWorks,
-                      aiPlan: input.aiPlanOverride !== undefined ? input.aiPlanOverride : input.aiPlanService?.getCached() ?? null,
-                      getCachedVibes: input.getCachedVibes,
-                      avoidedGenreIds: prefs.avoidedGenreIds,
-                      explicitLanguages: prefs.languages,
-                      explicitGenres: prefs.genreIds,
-                      likesKidsAnimation: prefs.likesKidsAnimation,
-                      likedChildrensFranchises: prefs.likedChildrensFranchises,
-                      excludedRefs: titleExclusionRefs,
-                      excludedNames: titleExclusionNames,
-                      extraCandidates: [...suggested],
-                    });
-                    const taken3 = new Set<string>([...shownRefs, ...titles.map((t) => `${t.type}:${t.id}`)]);
-                    const fill3 = selectFromRanked(rescored2.ranked, {
-                      section: mode.view,
-                      limit: limit - titles.length,
-                      tvRatio: rescored2.tvRatio,
-                      groups: rescored2.groups,
-                      alreadyTaken: taken3,
-                      category,
-                      getCachedVibes: input.getCachedVibes,
-                      confirmedVibes,
-                      cutoffYear,
-                      todayIso: dayKey,
-                      maxPerFranchise: 2,
-                    });
-                    titles = [...titles, ...fill3.items].slice(0, limit);
-                  }
-                }
-              } catch {
-                // Suggestions are a bonus fill source only.
-              }
+            // Suggestions never block the answer: kick them off in the
+            // background (their raw list is cached, and failures are
+            // remembered briefly in the service) for the next round.
+            if (category?.vibe && titles.length < limit && input.suggestVibeTitles) {
+              void input.suggestVibeTitles(category.vibe, undefined).catch(() => {});
             }
 
             if (category?.genreId != null && category.mood && titles.length < 8) {
@@ -898,7 +845,7 @@ async function buildHomeFeedInternal(
       ? input.seedCardsForVibe(mode.category.vibe)
       : [];
   const buckets: Bucket[] =
-    mode.view && mode.category?.vibe && seedCards.length >= 12
+    mode.view && mode.category?.vibe && seedCards.length >= 1
       ? seedBuckets(seedCards, mode.view)
       : await buildDiscoverBuckets(input, now, prefs.likesKidsAnimation || explicitKidsGenre, mode);
 

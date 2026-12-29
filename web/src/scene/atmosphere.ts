@@ -172,8 +172,11 @@ export function createAtmosphere(scene: THREE.Scene): Atmosphere {
       const effectId = mood.effect ?? '';
       skyMat.uniforms.uEffect.value = EFFECT_PATTERN[effectId] ?? 0;
       skyMat.uniforms.uPatI.value = reduced ? mood.fx.patternIntensity * 0.4 : mood.fx.patternIntensity;
-      skyMat.uniforms.uVig.value = mood.fx.vignette;
-      skyMat.uniforms.uGrain.value = mood.fx.grain;
+      // Light themes stay clean and bright at the edges: the dark vignette
+      // and grain read as grey there. Ink contrast is guaranteed against the
+      // bright background by the theme engine, so this loses no contrast.
+      skyMat.uniforms.uVig.value = mood.isLight ? mood.fx.vignette * 0.22 : mood.fx.vignette;
+      skyMat.uniforms.uGrain.value = mood.isLight ? mood.fx.grain * 0.4 : mood.fx.grain;
 
       const pMode = (effectId && EFFECTS[effectId]?.particles) || null;
       const tune = (pMode && PARTICLE_TUNE[pMode]) || null;
