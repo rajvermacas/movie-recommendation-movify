@@ -273,6 +273,8 @@ export type DiscoverParams = {
   cacheVersion?: string;
   sortBy?: string;
   limit?: number;
+  /** TMDB discover page (1-based, max 500). Defaults to 1. */
+  page?: number;
 };
 
 /** A model-supplied discover argument that cannot be sent to TMDB safely. */
@@ -616,6 +618,9 @@ export function normalizeDiscoverParams(params: DiscoverParams): NormalizedDisco
   if (params.limit !== undefined && !Number.isFinite(params.limit)) {
     throw new InvalidTmdbParamsError(`Invalid limit ${params.limit}: use an integer between 1 and 20.`, 'limit');
   }
+  if (params.page !== undefined && (!Number.isInteger(params.page) || params.page < 1 || params.page > 500)) {
+    throw new InvalidTmdbParamsError(`Invalid page ${params.page}: use an integer between 1 and 500.`, 'page');
+  }
 
   const yearFrom = params.yearFrom !== undefined ? assertValidYear(params.yearFrom, 'yearFrom') : undefined;
   const yearTo = params.yearTo !== undefined ? assertValidYear(params.yearTo, 'yearTo') : undefined;
@@ -917,7 +922,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
       {
         include_adult: 'false',
         language: 'en-US',
-        page: 1,
+        page: normalized.page ?? 1,
         sort_by: normalized.sortBy,
         'vote_average.gte': normalized.minRating,
         'vote_count.gte': normalized.minVotes ?? 50,

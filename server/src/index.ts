@@ -17,7 +17,7 @@ import { createWebClient } from './tools/web.ts';
 import { runAgent, uiStateSchema } from './agent.ts';
 import type { AgentEvent } from './agent.ts';
 import { UpstreamError } from './http.ts';
-import { buildHomeFeed, moodFor } from './home.ts';
+import { buildFreshHomeFeed, buildHomeFeed, moodFor, parseTitleRef } from './home.ts';
 import { createSynopsisService } from './synopsis.ts';
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -109,6 +109,23 @@ export function createApp(deps: AppDeps): Hono {
   });
 
   const activeRuns = new Map<string, AbortController>();
+
+  const homeFeedDeps = (signal?: AbortSignal) => {
+    const excluded = memory.getExcludedSets();
+    return {
+      discover: (params: Parameters<typeof tmdb.discoverTitles>[0], s?: AbortSignal) =>
+        tmdb.discoverTitles(params, s),
+      // Cached TMDB details (the discover results are likewise cached);
+      // the personalised list itself is never cached, so a new reaction
+      // is reflected in the next feed at once.
+      getTitleDetails: (type: 'movie' | 'tv', id: number, s?: AbortSignal) =>
+        tmdb.getTitleDetails(type, id, s),
+      entries: memory.list(),
+      excludedRefs: new Set([...excluded.seenRefs, ...excluded.notForMeRefs, ...excluded.lovedRefs]),
+      excludedNames: new Set([...excluded.seenNames, ...excluded.notForMeNames, ...excluded.lovedNames]),
+      signal,
+    };
+  };
 
   const toPublicError = (err: unknown): { status: number; message: string } => {
     if (err instanceof UpstreamError) {
@@ -388,20 +405,57 @@ export function createApp(deps: AppDeps): Hono {
     return c.json({ items });
   });
 
+  app.get('/api/home/fresh', async (c) => {
+    const view = c.req.query('view');
+    if (view !== 'galaxy' && view !== 'vault') {
+      return c.json({ error: 'view must be galaxy or vault.' }, 400);
+    }
+    const roundRaw = c.req.query('round');
+    let round = 1;
+    if (roundRaw !== undefined) {
+      if (!/^\d+$/.test(roundRaw)) return c.json({ error: 'round must be an integer between 1 and 500.' }, 400);
+      round = Number(roundRaw);
+      if (!Number.isInteger(round) || round < 1 || round > 500) {
+        return c.json({ error: 'round must be an integer between 1 and 500.' }, 400);
+      }
+    }
+    const excludeRaw = c.req.query('exclude') ?? '';
+    const excludeRefs: string[] = [];
+    if (excludeRaw.trim() !== '') {
+      const tokens = excludeRaw.split(',');
+      if (tokens.length > 400) {
+        return c.json({ error: 'exclude must contain at most 400 refs.' }, 400);
+      }
+      for (const token of tokens) {
+        const parsed = parseTitleRef(token.trim());
+        if (!parsed || token.trim() !== token || !/^(movie|tv):\d+$/.test(token)) {
+          return c.json({ error: 'exclude refs must look like movie:123 or tv:456.' }, 400);
+        }
+        const ref = `${parsed.type}:${parsed.id}`;
+        if (!excludeRefs.includes(ref)) excludeRefs.push(ref);
+      }
+    }
+    try {
+      const fresh = await buildFreshHomeFeed({
+        ...homeFeedDeps(c.req.raw.signal),
+        view,
+        round,
+        excludeRefs,
+      });
+      return c.json(fresh);
+    } catch (err) {
+      const pub = toPublicError(err);
+      const status = pub.status === 503 ? 503 : pub.status;
+      return c.json(
+        { error: status === 503 ? pub.message : 'Home feed is unavailable. Please try again shortly.' },
+        status as 503,
+      );
+    }
+  });
+
   app.get('/api/home', async (c) => {
     try {
-      const excluded = memory.getExcludedSets();
-      const home = await buildHomeFeed({
-        discover: (params, signal) => tmdb.discoverTitles(params, signal),
-        // Cached TMDB details (the discover results are likewise cached);
-        // the personalised list itself is never cached, so a new reaction
-        // is reflected in the next feed at once.
-        getTitleDetails: (type, id, signal) => tmdb.getTitleDetails(type, id, signal),
-        entries: memory.list(),
-        excludedRefs: new Set([...excluded.seenRefs, ...excluded.notForMeRefs, ...excluded.lovedRefs]),
-        excludedNames: new Set([...excluded.seenNames, ...excluded.notForMeNames, ...excluded.lovedNames]),
-        signal: c.req.raw.signal,
-      });
+      const home = await buildHomeFeed(homeFeedDeps(c.req.raw.signal));
       return c.json(home);
     } catch (err) {
       const pub = toPublicError(err);

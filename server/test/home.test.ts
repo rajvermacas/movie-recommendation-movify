@@ -5,6 +5,7 @@ import { openDatabase } from '../src/db.ts';
 import { createApp } from '../src/index.ts';
 import {
   MAX_RESOLVED_TITLE_REFS,
+  buildFreshHomeFeed,
   buildHomeFeed,
   ignoredForVotes,
   isChildrensAnimatedTitle,
@@ -16,6 +17,7 @@ import {
 } from '../src/home.ts';
 import { createMemory } from '../src/memory.ts';
 import type { HomeTitle } from '../src/home.ts';
+import { UpstreamError } from '../src/http.ts';
 import { createTmdbClient } from '../src/tools/tmdb.ts';
 import type { TitleCard } from '../src/tools/tmdb.ts';
 import type { TasteEntry } from '../src/memory.ts';
@@ -874,6 +876,240 @@ describe('loved titles feed home recommendations by real attributes', () => {
         'Parasite excluded immediately after the reaction',
       );
       assert.equal(discoverCalls, discoverCallsAfterFirst, 'discover results served from cache, list recomputed');
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe('/api/home/fresh', () => {
+  const freshEntry = (value: string, kind: TasteEntry['kind'], titleRef?: string): TasteEntry =>
+    ({
+      id: `f-${kind}-${value}`,
+      kind,
+      value,
+      ...(titleRef ? { titleRef } : {}),
+      strength: 'always',
+      source: 'said',
+      quote: value,
+      createdAt: 0,
+    }) as TasteEntry;
+
+  const refOf = (t: { type: string; id: number }) => `${t.type}:${t.id}`;
+
+  // Page-aware mock discover: each TMDB page yields disjoint ids.
+  function pageAwareDiscover(failLang?: string) {
+    const langs = ['hi', 'en', 'ko', 'ja', 'fr', 'de', 'es', 'it'];
+    const genreCycle = [[53, 18], [18], [35, 18], [80, 9648], [37], [10765, 9648]];
+    return async (params: { type: string; originalLanguage?: string; maxVotes?: number; page?: number }) => {
+      if (failLang && params.originalLanguage === failLang) throw new Error('TMDB down for lang');
+      const page = params.page ?? 1;
+      const vault = params.maxVotes !== undefined;
+      const langIdx = Math.max(0, langs.indexOf(params.originalLanguage ?? 'en'));
+      return Array.from({ length: vault ? 4 : 10 }, (_, i) => ({
+        id: page * 1_000_000 + (vault ? 500_000 : 0) + langIdx * 10_000 + (params.type === 'tv' ? 5_000 : 0) + i * 13 + 7,
+        type: params.type as 'movie' | 'tv',
+        title: `Fresh ${params.originalLanguage} ${params.type} p${page} ${i}`,
+        year: vault ? '2001' : '2020',
+        overview: 'Overview.',
+        posterUrl: '/poster.jpg',
+        backdropUrl: null,
+        rating: vault ? 7.6 : 8.0,
+        votes: vault ? 800 : 5000,
+        language: params.originalLanguage ?? 'en',
+        genreIds: genreCycle[i % genreCycle.length]!,
+      })) as TitleCard[];
+    };
+  }
+
+  it('serves 10 galaxy rounds (240 titles) with no repeats, then vault rounds', async () => {
+    const discover = pageAwareDiscover();
+    const shown: string[] = [];
+    const seenAll = new Set<string>();
+    for (let round = 1; round <= 10; round += 1) {
+      const res = await buildFreshHomeFeed({
+        discover,
+        entries: [],
+        excludedRefs: new Set(),
+        excludedNames: new Set(),
+        view: 'galaxy',
+        round,
+        excludeRefs: shown,
+      });
+      assert.equal(res.titles.length, 24, `round ${round} fills galaxy`);
+      assert.equal(res.recycled, false, `round ${round} not recycled`);
+      assert.equal(res.personalised, false);
+      for (const t of res.titles) {
+        const ref = refOf(t);
+        assert.ok(!seenAll.has(ref), `round ${round} repeats ${ref}`);
+        seenAll.add(ref);
+        shown.push(ref);
+      }
+    }
+    assert.equal(seenAll.size, 240);
+
+    const vaultShown: string[] = [];
+    for (let round = 1; round <= 3; round += 1) {
+      const res = await buildFreshHomeFeed({
+        discover,
+        entries: [],
+        excludedRefs: new Set(),
+        excludedNames: new Set(),
+        view: 'vault',
+        round,
+        excludeRefs: vaultShown,
+      });
+      assert.equal(res.titles.length, 14, `vault round ${round} fills`);
+      assert.ok(res.titles.every((t) => t.ignored !== null && t.ignored >= 50 && t.ignored <= 99));
+      for (const t of res.titles) vaultShown.push(refOf(t));
+    }
+    assert.equal(new Set(vaultShown).size, 42);
+  });
+
+  it('excludes shown refs while candidates exist, then recycles oldest first', async () => {
+    const langs = ['hi', 'en', 'ko', 'ja', 'fr', 'de', 'es', 'it'];
+    const pool: TitleCard[] = Array.from({ length: 30 }, (_, i) => ({
+      id: 7000 + i * 2,
+      type: i % 2 === 0 ? 'movie' : 'tv',
+      title: `Pool Film ${i}`,
+      year: '2020',
+      overview: 'Overview.',
+      posterUrl: '/poster.jpg',
+      backdropUrl: null,
+      rating: 8.0,
+      votes: 5000,
+      language: langs[i % langs.length],
+      genreIds: [18],
+    }));
+    const discover = async (params: { type: string; maxVotes?: number }) =>
+      params.maxVotes !== undefined ? [] : pool.filter((c) => c.type === params.type);
+
+    const first = await buildFreshHomeFeed({
+      discover,
+      entries: [],
+      excludedRefs: new Set(),
+      excludedNames: new Set(),
+      view: 'galaxy',
+      round: 1,
+      excludeRefs: [],
+    });
+    assert.equal(first.titles.length, 24);
+    const firstRefs = first.titles.map(refOf);
+    const remainingRefs = pool.map(refOf).filter((r) => !firstRefs.includes(r));
+    assert.equal(remainingRefs.length, 6);
+
+    const second = await buildFreshHomeFeed({
+      discover,
+      entries: [],
+      excludedRefs: new Set(),
+      excludedNames: new Set(),
+      view: 'galaxy',
+      round: 1,
+      excludeRefs: firstRefs,
+    });
+    assert.equal(second.titles.length, 24, 'never empty while candidates exist');
+    assert.equal(second.recycled, true);
+    const secondRefs = second.titles.map(refOf);
+    assert.deepEqual(new Set(secondRefs.slice(0, 6)), new Set(remainingRefs), 'unshown six come first');
+    assert.deepEqual(secondRefs.slice(6), firstRefs.slice(0, 18), 'then oldest shown recycled first');
+  });
+
+  it('never returns loved/seen/not_for_me titles in fresh rounds', async () => {
+    const discover = pageAwareDiscover();
+    const res = await buildFreshHomeFeed({
+      discover,
+      entries: [freshEntry('Parasite', 'loved', 'movie:496243'), freshEntry('Old Film', 'seen', 'movie:123')],
+      excludedRefs: new Set(['movie:496243', 'movie:123', 'tv:456']),
+      excludedNames: new Set(),
+      view: 'galaxy',
+      round: 2,
+      excludeRefs: [],
+    });
+    // Page-aware pool ids are >= 2,000,007, so also check with the pool's own first pick excluded.
+    assert.ok(res.titles.every((t) => t.id !== 496243 && t.id !== 123 && t.id !== 456));
+    const firstTaken = new Set([refOf(res.titles[0]!)]);
+    const again = await buildFreshHomeFeed({
+      discover,
+      entries: [],
+      excludedRefs: firstTaken,
+      excludedNames: new Set(),
+      view: 'galaxy',
+      round: 2,
+      excludeRefs: [],
+    });
+    assert.ok(again.titles.every((t) => !firstTaken.has(refOf(t))), 'excludedRef title absent');
+  });
+
+  it('partial TMDB failure still returns titles; total failure rejects 503-style', async () => {
+    const partial = await buildFreshHomeFeed({
+      discover: pageAwareDiscover('de'),
+      entries: [],
+      excludedRefs: new Set(),
+      excludedNames: new Set(),
+      view: 'galaxy',
+      round: 1,
+      excludeRefs: [],
+    });
+    assert.equal(partial.titles.length, 24);
+
+    await assert.rejects(
+      () =>
+        buildFreshHomeFeed({
+          discover: async () => {
+            throw new Error('down');
+          },
+          entries: [],
+          excludedRefs: new Set(),
+          excludedNames: new Set(),
+          view: 'galaxy',
+          round: 1,
+          excludeRefs: [],
+        }),
+      (err: unknown) => err instanceof UpstreamError && err.status === 503,
+    );
+  });
+
+  it('HTTP validation and shape', async () => {
+    const db = openDatabase(':memory:');
+    try {
+      const app = createApp({ config: loadConfig({ TMDB_API_TOKEN: 'tok' }), db, fetchImpl: makeFetch() });
+      const ok = await app.request('http://127.0.0.1:8788/api/home/fresh?view=galaxy&round=1');
+      assert.equal(ok.status, 200);
+      const body = (await ok.json()) as { titles: HomeTitle[]; personalised: boolean; recycled: boolean };
+      assert.equal(body.titles.length, 24);
+      assert.equal(body.recycled, false);
+      assert.equal(body.personalised, false);
+      assert.ok(body.titles.every((t) => t.overview === '' && typeof t.mood === 'string'));
+      assert.deepEqual(Object.keys(body).sort(), ['personalised', 'recycled', 'titles']);
+
+      const vault = await app.request('http://127.0.0.1:8788/api/home/fresh?view=vault&round=1');
+      assert.equal(vault.status, 200);
+      const vaultBody = (await vault.json()) as { titles: HomeTitle[] };
+      assert.equal(vaultBody.titles.length, 14);
+      assert.ok(vaultBody.titles.every((t) => t.ignored !== null));
+
+      // A second call excluding the first round's refs returns a full list.
+      const excluded = body.titles.map(refOf).join(',');
+      const second = await app.request(`http://127.0.0.1:8788/api/home/fresh?view=galaxy&round=1&exclude=${excluded}`);
+      assert.equal(second.status, 200);
+      const secondBody = (await second.json()) as { titles: HomeTitle[]; recycled: boolean };
+      assert.equal(secondBody.titles.length, 24);
+
+      for (const bad of [
+        'view=foo&round=1',
+        'view=galaxy&round=0',
+        'view=galaxy&round=501',
+        'view=galaxy&round=abc',
+        'view=galaxy&round=1.5',
+        'view=galaxy&round=1&exclude=movie:abc',
+        'view=galaxy&round=1&exclude=movie:1,',
+        `view=galaxy&round=1&exclude=${Array.from({ length: 401 }, (_, i) => `movie:${i + 1}`).join(',')}`,
+      ]) {
+        const res = await app.request(`http://127.0.0.1:8788/api/home/fresh?${bad}`);
+        assert.equal(res.status, 400, bad.slice(0, 60));
+      }
+      const noRound = await app.request('http://127.0.0.1:8788/api/home/fresh?view=galaxy');
+      assert.equal(noRound.status, 200, 'missing round defaults to 1');
     } finally {
       db.close();
     }

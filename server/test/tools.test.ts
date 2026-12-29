@@ -349,7 +349,9 @@ describe('TMDB discover parameter normalisation', () => {
         originalLanguage: 'Korean',
         yearFrom: 2015,
         yearTo: 2020,
+        page: 3,
       });
+      assert.equal(seen[0]?.searchParams.get('page'), '3');
       assert.equal(seen[0]?.searchParams.get('sort_by'), 'first_air_date.desc');
       assert.equal(seen[0]?.searchParams.get('with_genres'), '53');
       assert.equal(seen[0]?.searchParams.get('with_original_language'), 'ko');
@@ -373,6 +375,12 @@ describe('TMDB discover parameter normalisation', () => {
         () => tmdb.discoverTitles({ type: 'movie', withGenres: '-53' }),
         (err: unknown) => err instanceof InvalidTmdbParamsError && /positive/.test(err.message),
       );
+      for (const page of [0, 501, 1.5]) {
+        await assert.rejects(
+          () => tmdb.discoverTitles({ type: 'movie', page }),
+          (err: unknown) => err instanceof InvalidTmdbParamsError && /page/.test(err.message),
+        );
+      }
       assert.equal(calls, callsBefore, 'bad arguments must not reach TMDB');
     } finally {
       db.close();

@@ -468,8 +468,13 @@ type Bucket = {
   items: TitleCard[];
 };
 
-function fetchSpecs(now: Date, allowKidsAnimation = false): FetchSpec[] {
+function fetchSpecs(
+  now: Date,
+  allowKidsAnimation = false,
+  opts?: { page?: number; section?: 'galaxy' | 'vault' },
+): FetchSpec[] {
   const cutoffYear = Number(now.toISOString().slice(0, 4)) - 2;
+  const page = opts?.page ?? 1;
   // Kids (10762) stays excluded upstream unless the taste vault likes animation for kids.
   const excludedGenresParam = allowKidsAnimation
     ? EXCLUDED_GENRE_IDS.filter((id) => id !== 10762).join(',')
@@ -480,7 +485,7 @@ function fetchSpecs(now: Date, allowKidsAnimation = false): FetchSpec[] {
       const groupKey = `${language}:${type}`;
       // Galaxy merges two discover flavours per bucket: acclaimed (top-rated)
       // and beloved (popular), both behind solid per-language vote floors.
-      specs.push(
+      if (opts?.section !== 'vault') specs.push(
         {
           key: `galaxy-acclaimed:${groupKey}`,
           groupKey,
@@ -493,6 +498,7 @@ function fetchSpecs(now: Date, allowKidsAnimation = false): FetchSpec[] {
             minRating: 7.5,
             minVotes: galaxyMinVotes(language),
             withoutGenres: excludedGenresParam,
+            page,
             sortBy: 'vote_average.desc',
             limit: 8,
             cacheVersion: HOME_CACHE_VERSION,
@@ -510,6 +516,7 @@ function fetchSpecs(now: Date, allowKidsAnimation = false): FetchSpec[] {
             minRating: 7.0,
             minVotes: galaxyMinVotes(language),
             withoutGenres: excludedGenresParam,
+            page,
             sortBy: 'popularity.desc',
             limit: 8,
             cacheVersion: HOME_CACHE_VERSION,
@@ -517,7 +524,7 @@ function fetchSpecs(now: Date, allowKidsAnimation = false): FetchSpec[] {
         },
       );
       const range = vaultVoteRange(language);
-      specs.push({
+      if (opts?.section !== 'galaxy') specs.push({
         key: `vault:${groupKey}`,
         groupKey,
         language,
@@ -534,6 +541,7 @@ function fetchSpecs(now: Date, allowKidsAnimation = false): FetchSpec[] {
           // Released at least 2 years ago (primary_release_date.lte for
           // movies, first_air_date.lte for series, via yearTo).
           yearTo: cutoffYear,
+          page,
           sortBy: 'vote_average.desc',
           limit: 8,
           cacheVersion: HOME_CACHE_VERSION,
@@ -557,7 +565,30 @@ export type BuildHomeInput = {
   now?: Date;
 };
 
-export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
+export type FreshHomeFeed = {
+  titles: HomeTitle[];
+  personalised: boolean;
+  recycled: boolean;
+};
+
+export type BuildFreshHomeInput = BuildHomeInput & {
+  view: 'galaxy' | 'vault';
+  round: number;
+  /** Refs already shown this session, oldest first. */
+  excludeRefs: readonly string[];
+};
+
+type InternalMode = {
+  view?: 'galaxy' | 'vault';
+  page?: number;
+  seedKey?: string;
+  shownRefs?: readonly string[];
+};
+
+async function buildHomeFeedInternal(
+  input: BuildHomeInput,
+  mode: InternalMode = {},
+): Promise<HomeFeed & { fresh?: FreshHomeFeed }> {
   const now = input.now ?? new Date();
   const dayKey = now.toISOString().slice(0, 10);
   const cutoffYear = Number(dayKey.slice(0, 4)) - 2;
@@ -591,7 +622,15 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
     }
   }
 
-  const select = (section: 'galaxy' | 'vault', buckets: Bucket[], taken: Set<string>, limit: number) => {
+  type SelectOpts = { seedKey?: string; recycleRefs?: readonly string[] };
+  const select = (
+    section: 'galaxy' | 'vault',
+    buckets: Bucket[],
+    taken: Set<string>,
+    limit: number,
+    selectOpts?: SelectOpts,
+  ) => {
+    const seedBase = selectOpts?.seedKey ? `${dayKey}:${selectOpts.seedKey}` : dayKey;
     const eligible = (bucket: Bucket, card: TitleCard) => {
       if (!card.posterUrl) return false;
       const ref = `${card.type}:${card.id}`;
@@ -629,7 +668,7 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
       .map((bucket) => {
         const shuffled = seededShuffle(
           bucket.items.filter((card) => eligible(bucket, card)),
-          `${dayKey}:${bucket.key}`,
+          `${seedBase}:${bucket.key}`,
         );
         const score = (card: TitleCard) => {
           let s = 0;
@@ -672,7 +711,7 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
     for (const [lang, weight] of prefs.languageWeights) {
       if (weight > 0) preferredLanguages.add(lang);
     }
-    const ordered = seededShuffle(prepared, `${dayKey}:order:${section}`).sort((a, b) => {
+    const ordered = seededShuffle(prepared, `${seedBase}:order:${section}`).sort((a, b) => {
       const ap = preferredLanguages.has(a.bucket.language) ? 0 : 1;
       const bp = preferredLanguages.has(b.bucket.language) ? 0 : 1;
       return ap - bp;
@@ -684,7 +723,7 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
     // 3 (vault: 2); a second pass relaxes only the series quota so a thin
     // pool for one type cannot leave the list short.
     type PreparedEntry = (typeof prepared)[number];
-    const sequence: Array<{ entry: PreparedEntry; card: TitleCard }> = [];
+    let sequence: Array<{ entry: PreparedEntry; card: TitleCard }> = [];
     const pointers = new Map<PreparedEntry, number>(ordered.map((entry) => [entry, 0]));
     let exhausted = false;
     while (!exhausted) {
@@ -696,6 +735,26 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
         pointers.set(entry, index + 1);
         sequence.push({ entry, card: entry.items[index]! });
       }
+    }
+
+    // Fresh-feed recycling: shown refs are allowed again only after every
+    // unshown candidate, oldest shown first (deduped by ref).
+    if (selectOpts?.recycleRefs && selectOpts.recycleRefs.length > 0) {
+      const recycleIndex = new Map<string, number>();
+      selectOpts.recycleRefs.forEach((ref, i) => {
+        if (!recycleIndex.has(ref)) recycleIndex.set(ref, i);
+      });
+      const primarySeq = sequence.filter(({ card }) => !recycleIndex.has(`${card.type}:${card.id}`));
+      const recycledByRef = new Map<string, { entry: PreparedEntry; card: TitleCard }>();
+      for (const item of sequence) {
+        const ref = `${item.card.type}:${item.card.id}`;
+        if (recycleIndex.has(ref) && !recycledByRef.has(ref)) recycledByRef.set(ref, item);
+      }
+      const recycledSeq = [...recycledByRef.values()].sort(
+        (a, b) =>
+          recycleIndex.get(`${a.card.type}:${a.card.id}`)! - recycleIndex.get(`${b.card.type}:${b.card.id}`)!,
+      );
+      sequence = [...primarySeq, ...recycledSeq];
     }
 
     const picked: HomeTitle[] = [];
@@ -836,7 +895,7 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
 
   // The TMDB client caches every discover URL for 6 hours; here we fan out in
   // parallel with a small concurrency limit and keep whatever succeeds.
-  const specs = fetchSpecs(now, prefs.likesKidsAnimation);
+  const specs = fetchSpecs(now, prefs.likesKidsAnimation, { page: mode.page ?? 1, section: mode.view });
   const settled = await mapWithConcurrency(specs, 5, (spec) => input.discover(spec.params, input.signal));
   const fulfilled = settled.filter((r): r is PromiseFulfilledResult<TitleCard[]> => r.status === 'fulfilled');
   if (fulfilled.length === 0) {
@@ -863,6 +922,36 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
   });
   const buckets: Bucket[] = [...bucketMap.values()];
 
+  if (mode.view) {
+    const limit = mode.view === 'galaxy' ? 24 : 14;
+    const shownRefs = mode.shownRefs ?? [];
+    const primary = select(mode.view, buckets, new Set(shownRefs), limit, { seedKey: mode.seedKey });
+    if (primary.picked.length >= limit || shownRefs.length === 0) {
+      return {
+        galaxy: [],
+        vault: [],
+        personalised: primary.matchedPreference,
+        fresh: { titles: primary.picked, personalised: primary.matchedPreference, recycled: false },
+      };
+    }
+    // Pool ran dry: allow shown refs again, oldest first (after all unshown).
+    const combined = select(mode.view, buckets, new Set(), limit, {
+      seedKey: mode.seedKey,
+      recycleRefs: shownRefs,
+    });
+    const shownSet = new Set(shownRefs);
+    return {
+      galaxy: [],
+      vault: [],
+      personalised: combined.matchedPreference,
+      fresh: {
+        titles: combined.picked,
+        personalised: combined.matchedPreference,
+        recycled: combined.picked.some((t) => shownSet.has(`${t.type}:${t.id}`)),
+      },
+    };
+  }
+
   const galaxyResult = select('galaxy', buckets, new Set(), 24);
   const vaultResult = select('vault', buckets, galaxyResult.seen, 14);
 
@@ -871,4 +960,26 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
     vault: vaultResult.picked,
     personalised: galaxyResult.matchedPreference || vaultResult.matchedPreference,
   };
+}
+
+export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
+  const { galaxy, vault, personalised } = await buildHomeFeedInternal(input);
+  return { galaxy, vault, personalised };
+}
+
+/**
+ * One fresh round for the spinning sphere: deeper TMDB page by round, same
+ * taste weighting/quality/caps as /api/home, shown refs excluded while
+ * enough other candidates exist (oldest recycled first when the pool dries).
+ */
+export async function buildFreshHomeFeed(input: BuildFreshHomeInput): Promise<FreshHomeFeed> {
+  const round = Math.min(500, Math.max(1, Math.trunc(input.round)));
+  const shownRefs = [...new Set(input.excludeRefs)];
+  const result = await buildHomeFeedInternal(input, {
+    view: input.view,
+    page: round,
+    seedKey: `fresh:${input.view}:r${round}`,
+    shownRefs,
+  });
+  return result.fresh ?? { titles: [], personalised: false, recycled: false };
 }
