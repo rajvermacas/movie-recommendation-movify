@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
+<link rel="icon" href="data:,">
 <title>Movify — a taste galaxy</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -147,11 +148,17 @@
     backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px);
     border: 1px solid rgba(255,255,255,.95);
     box-shadow: 0 28px 70px rgba(91,140,255,.2), 0 4px 16px rgba(20,33,61,.06);
-    overflow-y: auto;
+    overflow: hidden;
     transform: translateX(calc(100% + 40px)); opacity: 0; pointer-events: none;
     transition: transform .45s cubic-bezier(.2,.8,.2,1), opacity .3s;
   }
   .detail.open { transform: none; opacity: 1; pointer-events: auto; }
+  .detail-scroll {
+    flex: 1 1 auto; min-height: 0; margin-right: -26px; padding-right: 26px;
+    display: flex; flex-direction: column; gap: 15px;
+    overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; touch-action: pan-y;
+    scrollbar-width: thin;
+  }
   .detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
   .close-btn {
     flex: none; width: 34px; height: 34px; border-radius: 50%;
@@ -175,6 +182,40 @@
   .rating small { display: block; font-size: 10px; color: var(--ink-faint); margin-top: 1px; }
   .bar { height: 3px; border-radius: 99px; background: rgba(20,33,61,.1); margin-top: 8px; overflow: hidden; }
   .bar i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--blue), var(--pink)); }
+  .cast-row {
+    display: flex; gap: 12px; overflow-x: auto; overflow-y: hidden;
+    padding: 3px 2px 5px; touch-action: pan-x pan-y; overscroll-behavior-x: contain;
+    scrollbar-width: thin; border-radius: 12px;
+  }
+  .cast-person {
+    flex: 0 0 72px; width: 72px; min-width: 0;
+    display: flex; flex-direction: column; align-items: center; text-align: center;
+  }
+  .portrait {
+    position: relative; width: 52px; height: 52px; flex: none; border-radius: 50%;
+    display: grid; place-items: center; overflow: hidden;
+    border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
+    background: linear-gradient(135deg, var(--blue), var(--pink));
+    background: linear-gradient(135deg,
+      color-mix(in srgb, var(--blue) 65%, #fff),
+      color-mix(in srgb, var(--pink) 65%, #fff));
+    color: #182540; box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 3px 10px rgba(20,33,61,.12);
+  }
+  .portrait.is-lead { border: 2px solid var(--accent-deep); }
+  .portrait-initials { font-size: 17px; font-weight: 600; letter-spacing: .02em; line-height: 1; }
+  .portrait-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+  .cast-row::-webkit-scrollbar { height: 4px; }
+  .cast-row::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--ink) 28%, transparent); border-radius: 99px; }
+  .cast-row::-webkit-scrollbar-track { background: transparent; }
+  .cast-name {
+    margin-top: 6px; width: 78px; margin-left: -3px; font-size: 12px; font-weight: 600; line-height: 1.25; color: var(--ink);
+    min-height: 30px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .cast-role {
+    margin-top: 3px; font-size: 10px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase;
+    color: var(--ink-muted); white-space: nowrap;
+  }
+  .cast-person.is-lead .cast-role { color: var(--accent-deep); font-weight: 700; }
   .chips { display: flex; flex-wrap: wrap; gap: 7px; }
   .chip {
     font-size: 12px; padding: 6px 12px; border-radius: 999px; font-weight: 500;
@@ -185,7 +226,7 @@
     margin: 0; padding-left: 13px; border-left: 2px solid var(--pink);
     font-family: var(--display); font-style: italic; font-size: 15px; line-height: 1.5; color: var(--ink);
   }
-  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 6px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; flex: none; padding-top: 2px; }
   .action-btn {
     flex: 1 1 auto; border: 1px solid rgba(91,140,255,.3); background: var(--glass-strong);
     color: var(--ink); font: inherit; font-size: 12.5px; font-weight: 600;
@@ -261,6 +302,7 @@
       transform: translateY(105%);
     }
     .detail.open { transform: none; }
+    .detail-scroll { margin-right: -20px; padding-right: 20px; }
     body.detail-open .bottom-dock { opacity: 0; pointer-events: none; }
     .corner-notes { top: 70px; bottom: auto; left: 18px; right: 18px; }
     .disclaimer { max-width: 260px; line-height: 1.4; }
@@ -305,7 +347,7 @@
 
   <div class="corner-notes">
     <button class="undo-btn" id="undoBtn" type="button" aria-label="Undo last reaction">Undo</button>
-    <div class="disclaimer">Mockup with sample data. Ratings and streaming are placeholders.</div>
+    <div class="disclaimer">Mockup with sample data. Ratings, streaming and portraits are placeholders.</div>
   </div>
 
   <nav class="sr-titles" id="srTitles" aria-label="All titles">
@@ -315,6 +357,7 @@
 </div>
 
 <div class="detail" id="detail" role="dialog" aria-modal="false" aria-labelledby="detailTitle" aria-hidden="true">
+  <div class="detail-scroll" id="detailScroll">
   <div class="detail-head">
     <div>
       <div class="eyebrow" id="detailEyebrow"></div>
@@ -326,8 +369,10 @@
   </div>
   <div><div class="section-label">Why you'll like it</div><p class="why-line" id="detailWhy"></p></div>
   <div><div class="section-label">Ratings</div><div class="ratings" id="detailRatings"></div></div>
+  <div><div class="section-label">Cast and director</div><div class="cast-row" id="detailCast" tabindex="0" role="region" aria-label="Cast and director — scroll horizontally"></div></div>
   <div><div class="section-label">Where to watch</div><div class="chips" id="detailWatch"></div></div>
   <div><div class="section-label">Why people love it</div><p class="quote" id="detailLove"></p></div>
+  </div>
   <div class="actions" id="detailActions">
     <button class="action-btn" type="button" data-kind="love" aria-pressed="false">Love it</button>
     <button class="action-btn" type="button" data-kind="not" aria-pressed="false">Not for me</button>
@@ -413,6 +458,34 @@ const DATA = [
 for (let i = 0; i < DATA.length; i++) DATA[i].index = i;
 const BY_ID = Object.create(null);
 for (const d of DATA) BY_ID[d.id] = d;
+/* Cast: [name, role, optional photo URL]. Leads first; a photo, when added, replaces the
+   initials placeholder and is removed on error so the initials show through again. */
+const CAST_BY_ID = {
+  coherence: [['James Ward Byrkit','Director'],['Emily Baldoni','Cast'],['Maury Sterling','Cast'],['Nicholas Brendon','Cast'],['Lorene Scafaria','Cast']],
+  burning: [['Lee Chang-dong','Director'],['Yoo Ah-in','Cast'],['Steven Yeun','Cast'],['Jeon Jong-seo','Cast']],
+  ugly: [['Anurag Kashyap','Director'],['Rahul Bhat','Cast'],['Ronit Roy','Cast'],['Tejaswini Kolhapure','Cast'],['Vineet Kumar Singh','Cast']],
+  dark: [['Baran bo Odar','Creator'],['Jantje Friese','Creator'],['Louis Hofmann','Cast'],['Lisa Vicari','Cast'],['Oliver Masucci','Cast']],
+  prisoners: [['Denis Villeneuve','Director'],['Hugh Jackman','Cast'],['Jake Gyllenhaal','Cast'],['Paul Dano','Cast'],['Viola Davis','Cast']],
+  andhadhun: [['Sriram Raghavan','Director'],['Ayushmann Khurrana','Cast'],['Tabu','Cast'],['Radhika Apte','Cast'],['Anil Dhawan','Cast']],
+  timecrimes: [['Nacho Vigalondo','Director'],['Karra Elejalde','Cast'],['Candela Fernández','Cast'],['Bárbara Goenaga','Cast']],
+  predestination: [['Michael Spierig','Director'],['Peter Spierig','Director'],['Ethan Hawke','Cast'],['Sarah Snook','Cast'],['Noah Taylor','Cast']],
+  counterpart: [['Justin Marks','Creator'],['J.K. Simmons','Cast'],['Olivia Williams','Cast'],['Harry Lloyd','Cast'],['Sara Serraiocco','Cast']],
+  tumbbad: [['Rahi Anil Barve','Director'],['Sohum Shah','Cast'],['Jyoti Malshe','Cast'],['Anita Date','Cast']],
+  'perfect-blue': [['Satoshi Kon','Director'],['Junko Iwao','Cast'],['Rica Matsumoto','Cast'],['Shinpachi Tsuji','Cast']],
+  handmaiden: [['Park Chan-wook','Director'],['Kim Min-hee','Cast'],['Kim Tae-ri','Cast'],['Ha Jung-woo','Cast'],['Cho Jin-woong','Cast']],
+  severance: [['Dan Erickson','Creator'],['Adam Scott','Cast'],['Britt Lower','Cast'],['Patricia Arquette','Cast'],['John Turturro','Cast']],
+  'mr-robot': [['Sam Esmail','Creator'],['Rami Malek','Cast'],['Christian Slater','Cast'],['Carly Chaikin','Cast'],['Portia Doubleday','Cast']],
+  'paatal-lok': [['Sudip Sharma','Creator'],['Jaideep Ahlawat','Cast'],['Ishwak Singh','Cast'],['Neeraj Kabi','Cast'],['Abhishek Banerjee','Cast']],
+  'your-name': [['Makoto Shinkai','Director'],['Ryunosuke Kamiki','Cast'],['Mone Kamishiraishi','Cast']],
+  cache: [['Michael Haneke','Director'],['Daniel Auteuil','Cast'],['Juliette Binoche','Cast'],['Maurice Bénichou','Cast']],
+  'amores-perros': [['Alejandro González Iñárritu','Director'],['Gael García Bernal','Cast'],['Emilio Echevarría','Cast'],['Goya Toledo','Cast']],
+  'lives-of-others': [['Florian Henckel von Donnersmarck','Director'],['Ulrich Mühe','Cast'],['Martina Gedeck','Cast'],['Sebastian Koch','Cast']],
+  'gone-girl': [['David Fincher','Director'],['Ben Affleck','Cast'],['Rosamund Pike','Cast'],['Neil Patrick Harris','Cast'],['Carrie Coon','Cast']],
+  devilman: [['Masaaki Yuasa','Director'],['Koki Uchiyama','Cast'],['Ayumu Murase','Cast'],['Megumi Han','Cast']],
+  kahaani: [['Sujoy Ghosh','Director'],['Vidya Balan','Cast'],['Parambrata Chatterjee','Cast'],['Nawazuddin Siddiqui','Cast']],
+  'paddington-2': [['Paul King','Director'],['Ben Whishaw','Cast'],['Hugh Grant','Cast'],['Sally Hawkins','Cast'],['Hugh Bonneville','Cast']],
+  'memories-of-murder': [['Bong Joon-ho','Director'],['Song Kang-ho','Cast'],['Kim Sang-kyung','Cast'],['Park Hae-il','Cast']]
+};
 
 /* ---------- Mood themes: one table drives CSS vars + shader uniforms ---------- */
 const MOOD_BY_ID = {
@@ -558,6 +631,23 @@ function undoReaction() {
   else delete state.reactions[last.id];
   syncReactionsUI();
 }
+function initialsFor(name) {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+function updateCastFade() {
+  const el = $('detailCast');
+  if (!el) return;
+  const max = el.scrollWidth - el.clientWidth;
+  if (max <= 4) { el.style.webkitMaskImage = 'none'; el.style.maskImage = 'none'; return; }
+  const fadeLeft = el.scrollLeft > 4, fadeRight = el.scrollLeft < max - 4;
+  let img = 'none';
+  if (fadeLeft && fadeRight) img = 'linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent)';
+  else if (fadeLeft) img = 'linear-gradient(to right, transparent, #000 24px)';
+  else if (fadeRight) img = 'linear-gradient(to right, #000 calc(100% - 24px), transparent)';
+  el.style.webkitMaskImage = img; el.style.maskImage = img;
+}
 function openDetail(id) {
   const item = BY_ID[id];
   if (!item) return;
@@ -582,6 +672,31 @@ function openDetail(id) {
     const fill = document.createElement('i'); fill.style.width = Math.round(val / SCALES[name] * 100) + '%';
     bar.append(fill); box.append(bar); ratings.append(box);
   }
+  const castRow = $('detailCast'); castRow.replaceChildren(); castRow.scrollLeft = 0;
+  const scrollEl = $('detailScroll'); if (scrollEl) scrollEl.scrollTop = 0;
+  for (const [name, role, photo] of (CAST_BY_ID[item.id] || [])) {
+    const isLead = role !== 'Cast';
+    const person = document.createElement('div');
+    person.className = 'cast-person' + (isLead ? ' is-lead' : '');
+    person.title = name;
+    const portrait = document.createElement('div');
+    portrait.className = 'portrait' + (isLead ? ' is-lead' : '');
+    portrait.setAttribute('aria-hidden', 'true');
+    const initials = document.createElement('span');
+    initials.className = 'portrait-initials'; initials.textContent = initialsFor(name);
+    portrait.append(initials);
+    if (photo) {
+      const img = document.createElement('img');
+      img.className = 'portrait-img'; img.alt = ''; img.loading = 'lazy'; img.src = photo;
+      img.addEventListener('error', () => img.remove());
+      portrait.append(img);
+    }
+    const nm = document.createElement('div'); nm.className = 'cast-name'; nm.textContent = name;
+    const rl = document.createElement('div'); rl.className = 'cast-role'; rl.textContent = role;
+    person.append(portrait, nm, rl);
+    castRow.append(person);
+  }
+  requestAnimationFrame(updateCastFade);
   const watch = $('detailWatch'); watch.replaceChildren();
   for (const w of item.watch) { const chip = document.createElement('span'); chip.className = 'chip'; chip.textContent = w; watch.append(chip); }
   detailEl.classList.add('open'); detailEl.setAttribute('aria-hidden', 'false');
@@ -876,6 +991,17 @@ $('closeDetail').addEventListener('click', closeDetail);
 $('undoBtn').addEventListener('click', undoReaction);
 $('promptForm').addEventListener('submit', e => { e.preventDefault(); submitQuery($('query').value); });
 for (const b of detailEl.querySelectorAll('.action-btn')) b.addEventListener('click', () => applyReaction(b.dataset.kind));
+{
+  const castRow = $('detailCast');
+  castRow.addEventListener('scroll', updateCastFade, { passive: true });
+  castRow.addEventListener('keydown', e => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault(); e.stopPropagation();
+    castRow.scrollBy({ left: e.key === 'ArrowLeft' ? -72 : 72 });
+  });
+  window.addEventListener('resize', updateCastFade);
+  if (window.ResizeObserver) new ResizeObserver(updateCastFade).observe(castRow);
+}
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { closeDetail(); $('query').blur(); }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && state.history.length) { e.preventDefault(); undoReaction(); }
@@ -1315,8 +1441,9 @@ async function initScene() {
   function noteInput(){ lastInputAt = performance.now(); autoBlend = 0; }
   function releasePanelFocus(){ if(state.selected) panelFocus = false; }
   function panelCanScroll(down){
-    return detailEl.scrollHeight > detailEl.clientHeight + 1 &&
-      (down ? detailEl.scrollTop < detailEl.scrollHeight - detailEl.clientHeight - 1 : detailEl.scrollTop > 0);
+    const scroller = $('detailScroll') || detailEl;
+    return scroller.scrollHeight > scroller.clientHeight + 1 &&
+      (down ? scroller.scrollTop < scroller.scrollHeight - scroller.clientHeight - 1 : scroller.scrollTop > 0);
   }
   stage.addEventListener('pointerdown', e=>{
     skipIntro(); noteInput();
