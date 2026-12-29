@@ -2,6 +2,7 @@ import { isStepCount, streamText, tool } from 'ai';
 import type { LanguageModel, ModelMessage } from 'ai';
 import { z } from 'zod';
 import {
+  canonicalTitleRef,
   escapeAngleBrackets,
   sanitizeControlChars,
   TASTE_KINDS,
@@ -129,15 +130,20 @@ function safeToolError(err: unknown): { error: string; code?: string } {
 
 /**
  * The user-facing reply is only the LAST step's text. Earlier steps may carry
- * narration around tool calls; that must never be joined into the answer.
- * Falls back to the last non-empty step text, then to '' (empty-answer error).
+ * narration around tool calls; that must never be shown. An empty final step
+ * yields '' (the caller then uses a neutral code-built sentence if titles
+ * were shown/opened, or the empty-answer error).
  */
 export function pickFinalStepText(stepTexts: readonly string[]): string {
   if (stepTexts.length === 0) return '';
-  for (let i = stepTexts.length - 1; i >= 0; i -= 1) {
-    const text = (stepTexts[i] ?? '').trim();
-    if (text) return text;
-  }
+  return (stepTexts[stepTexts.length - 1] ?? '').trim();
+}
+
+/** Short neutral sentence built by code when the final step produced no text. */
+export function buildNeutralFinalText(shownCount: number, openedTitle: string | null): string {
+  if (openedTitle) return `I've opened ${openedTitle}.`;
+  if (shownCount === 1) return 'Here is my pick.';
+  if (shownCount > 1) return 'Here are my picks.';
   return '';
 }
 
@@ -241,6 +247,58 @@ async function resolveLovedTitleAttrs(
   return attrs;
 }
 
+function foldTitleName(text: string): string {
+  return normalizeForMatch(text)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+/**
+ * Resolve the titleRef to store for a remember_taste call. Only
+ * `movie:<id>` / `tv:<id>` is ever stored. A given ref must verify as that
+ * exact title; a missing/malformed/unverified ref for loved/seen/not_for_me
+ * is resolved through TMDB search and stored only when the match is
+ * unambiguous (exact normalised name, or a single year match). Otherwise the
+ * entry is stored by name with no ref. Never stores a malformed ref.
+ */
+async function resolveRememberTitleRef(
+  deps: AgentDeps,
+  kind: string,
+  value: string,
+  rawRef: string | undefined,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  const yearMatch = /\s*\((\d{4})\)\s*$/.exec(value);
+  const nameOnly = (yearMatch ? value.slice(0, yearMatch.index) : value).trim();
+  const year = yearMatch?.[1];
+  const canonical = canonicalTitleRef(rawRef);
+  if (canonical) {
+    const [type, idText] = canonical.split(':') as [MediaType, string];
+    try {
+      const card = await deps.tmdb.verifyTitleById(type, Number(idText), signal);
+      if (card && foldTitleName(card.title) === foldTitleName(nameOnly)) return canonical;
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      // Verification unavailable: fall through to search resolution.
+    }
+  }
+  if (kind !== 'loved' && kind !== 'seen' && kind !== 'not_for_me') return undefined;
+  let results: TitleCard[];
+  try {
+    results = await deps.tmdb.searchTitles(nameOnly, { type: 'multi', limit: 10, signal });
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return undefined;
+  }
+  const exact = results.filter((r) => foldTitleName(r.title) === foldTitleName(nameOnly));
+  if (exact.length === 1) return `${exact[0]!.type}:${exact[0]!.id}`;
+  if (exact.length > 1 && year) {
+    const byYear = exact.filter((r) => r.year === year);
+    if (byYear.length === 1) return `${byYear[0]!.type}:${byYear[0]!.id}`;
+  }
+  return undefined;
+}
+
 function buildSystemPrompt(tasteDataBlock: string, state?: UIState): string {
   const stateBlock = formatStateForPrompt(state);
   return [
@@ -316,6 +374,7 @@ export async function runAgent(
 
   const shownTitles: ShownTitle[] = [];
   const shownKeys = new Set<string>();
+  let openedTitle: string | null = null;
   const pendingMemoryOps: PendingMemoryOp[] = [];
 
   const history = deps.memory.getMessages(input.conversationId, 20);
@@ -502,7 +561,7 @@ export async function runAgent(
 
     remember_taste: tool({
       description:
-        'Save a LASTING film/series taste preference. Requires a verbatim quote from the current user message. Never call for one-off wishes like "tonight". Disabled after reading web search results.',
+        'Save a LASTING film/series taste preference. Requires a verbatim quote from the current user message. Never call for one-off wishes like "tonight". Disabled after reading web search results. titleRef, when given, must be "movie:<id>" or "tv:<id>" for that exact title.',
       inputSchema: z.object({
         kind: z.enum([
           'like',
@@ -534,11 +593,21 @@ export async function runAgent(
         if (webTainted) {
           return { blocked: true, reason: 'Cannot write memory in a run that has read web content.' };
         }
+        const titleRef = await resolveRememberTitleRef(
+          deps,
+          args.kind,
+          args.value,
+          args.titleRef,
+          input.abortSignal,
+        );
+        if (webTainted) {
+          return { blocked: true, reason: 'Cannot write memory in a run that has read web content.' };
+        }
         pendingMemoryOps.push({
           op: 'remember',
           kind: args.kind,
           value: args.value,
-          titleRef: args.titleRef,
+          titleRef,
           strength: args.strength,
           quote: args.quote,
         });
@@ -546,6 +615,7 @@ export async function runAgent(
           staged: true,
           kind: args.kind,
           value: args.value,
+          ...(titleRef ? { titleRef } : {}),
         };
       },
     }),
@@ -683,6 +753,7 @@ export async function runAgent(
         if (!card) {
           return { opened: false, reason: 'Title not found in TMDB.' };
         }
+        openedTitle = card.title;
         await input.emit({
           type: 'action',
           name: 'open_title',
@@ -804,7 +875,12 @@ export async function runAgent(
       // Keep whatever onStepEnd captured.
     }
 
-    const trimmed = resolvedText();
+    let trimmed = resolvedText();
+    if (!trimmed) {
+      // Final step had no text: never fall back to earlier narration. If
+      // titles were shown/opened, use a short neutral sentence built by code.
+      trimmed = buildNeutralFinalText(shownTitles.length, openedTitle);
+    }
     if (!trimmed) {
       if (stepCount >= maxSteps || finishReason === 'tool-calls') {
         throw new Error('Reached the maximum number of steps before finishing an answer.');

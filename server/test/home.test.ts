@@ -392,16 +392,19 @@ describe("children's franchises in the home feed", () => {
     assert.ok(all.some((t) => t.title === 'Quiet Harbour'), 'drama kept');
   });
 
-  it('allows kids animation when the stored taste likes animation for kids', async () => {
+  it('allows kids animation in the galaxy only when the taste asks for it; the vault never shows them', async () => {
     const feed = await buildHomeFeed({
       discover: fakeDiscover(),
       entries: [tasteEntry('animation for kids')],
       excludedRefs: new Set(),
       excludedNames: new Set(),
     });
-    const titles = [...feed.galaxy, ...feed.vault].map((t) => t.title);
-    assert.ok(titles.some((t) => /pokémon/i.test(t)), 'Pokémon allowed for this taste');
-    assert.ok(titles.includes('Rainbow Pup Academy'), 'kids-genre animated show allowed');
+    const galaxyTitles = feed.galaxy.map((t) => t.title);
+    const vaultTitles = feed.vault.map((t) => t.title);
+    assert.ok(galaxyTitles.some((t) => /pokémon/i.test(t)), 'Pokémon allowed in galaxy for this taste');
+    assert.ok(galaxyTitles.includes('Rainbow Pup Academy'), 'kids-genre animated show allowed in galaxy');
+    assert.ok(vaultTitles.every((t) => !/pokémon/i.test(t)), 'vault never shows Pokémon');
+    assert.ok(vaultTitles.every((t) => t !== 'Rainbow Pup Academy'), 'vault never shows kids-genre shows');
   });
 });
 
@@ -648,6 +651,85 @@ describe('loved titles feed home recommendations by real attributes', () => {
       excludedNames: new Set(),
     });
     assert.equal(calls, MAX_RESOLVED_TITLE_REFS);
+  });
+
+  it('malformed or missing titleRef falls back to name exclusion with no guessing', async () => {
+    const { discover } = makePool();
+    let resolveCalls = 0;
+    const countingResolver = async (type: string, id: number) => {
+      resolveCalls += 1;
+      return resolver(type, id);
+    };
+    const malformed = await buildHomeFeed({
+      discover,
+      getTitleDetails: countingResolver,
+      entries: [entry('Parasite', 'loved', 'movie/496243')],
+      excludedRefs: new Set(),
+      excludedNames: new Set(),
+    });
+    assert.ok(
+      [...malformed.galaxy, ...malformed.vault].every((t) => t.title !== 'Parasite'),
+      'malformed ref: Parasite excluded by name',
+    );
+    assert.equal(resolveCalls, 0, 'malformed ref is not resolved/guessed');
+
+    const missing = await buildHomeFeed({
+      discover,
+      getTitleDetails: countingResolver,
+      entries: [entry('Parasite', 'loved')],
+      excludedRefs: new Set(),
+      excludedNames: new Set(),
+    });
+    assert.ok(
+      [...missing.galaxy, ...missing.vault].every((t) => t.title !== 'Parasite'),
+      'missing ref: Parasite excluded by name',
+    );
+    assert.equal(resolveCalls, 0);
+  });
+
+  it('thin and one-language pools still fill the feed (caps relax stepwise)', async () => {
+    const mk = (id: number, genreIds: number[]): TitleCard => ({
+      id,
+      type: id % 2 === 0 ? 'movie' : 'tv',
+      title: `Pool Title ${id}`,
+      year: '2020',
+      overview: 'Overview.',
+      posterUrl: '/poster.jpg',
+      backdropUrl: null,
+      rating: 8.0,
+      votes: 5000,
+      language: 'en',
+      genreIds,
+    });
+    // Thin pool: 12 candidates, one language, mostly one mood.
+    const thinPool = [
+      ...Array.from({ length: 8 }, (_, i) => mk(1000 + i * 2, [53, 18])),
+      ...Array.from({ length: 4 }, (_, i) => mk(2000 + i * 2 + 1, [18])),
+    ];
+    const thinDiscover = async (params: { type: string; maxVotes?: number }) =>
+      params.maxVotes !== undefined ? [] : thinPool.filter((c) => c.type === params.type);
+    const thin = await buildHomeFeed({
+      discover: thinDiscover,
+      entries: [],
+      excludedRefs: new Set(),
+      excludedNames: new Set(),
+    });
+    assert.equal(thin.galaxy.length, 12, 'all thin-pool candidates returned, not a nearly empty feed');
+
+    // One-language pool: 30 candidates, all English.
+    const oneLangPool = Array.from({ length: 30 }, (_, i) =>
+      mk(3000 + i * 2, [[53, 18], [18], [35, 18], [10765, 9648]][i % 4]!),
+    );
+    const oneLangDiscover = async (params: { type: string; maxVotes?: number }) =>
+      params.maxVotes !== undefined ? [] : oneLangPool.filter((c) => c.type === params.type);
+    const oneLang = await buildHomeFeed({
+      discover: oneLangDiscover,
+      entries: [],
+      excludedRefs: new Set(),
+      excludedNames: new Set(),
+    });
+    assert.equal(oneLang.galaxy.length, 24, 'one-language pool fills the galaxy');
+    assert.ok(oneLang.galaxy.every((t) => t.language === 'en'));
   });
 
   it('a new reaction is reflected at once while discover results stay cached', async () => {

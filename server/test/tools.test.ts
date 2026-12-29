@@ -307,6 +307,15 @@ describe('TMDB discover parameter normalisation', () => {
     );
     // Exclusions keep other-type numeric ids (home excludes the same list for both types).
     assert.equal(normalizeTmdbGenres('99,10762', 'movie', 'withoutGenres'), '99,10762');
+    // Negative genre ids are rejected, never silently made positive.
+    assert.throws(
+      () => normalizeTmdbGenres('-53', 'movie', 'withGenres'),
+      (err: unknown) => err instanceof InvalidTmdbParamsError && /-53/.test(err.message) && /positive/.test(err.message),
+    );
+    assert.throws(
+      () => normalizeTmdbGenres('-99', 'movie', 'withoutGenres'),
+      (err: unknown) => err instanceof InvalidTmdbParamsError && /positive/.test(err.message),
+    );
   });
 
   it('normalises language names and codes', () => {
@@ -359,6 +368,10 @@ describe('TMDB discover parameter normalisation', () => {
       await assert.rejects(
         () => tmdb.discoverTitles({ type: 'tv', dateFrom: '2021-02-30' }),
         (err: unknown) => err instanceof InvalidTmdbParamsError && /dateFrom/.test(err.message),
+      );
+      await assert.rejects(
+        () => tmdb.discoverTitles({ type: 'movie', withGenres: '-53' }),
+        (err: unknown) => err instanceof InvalidTmdbParamsError && /positive/.test(err.message),
       );
       assert.equal(calls, callsBefore, 'bad arguments must not reach TMDB');
     } finally {

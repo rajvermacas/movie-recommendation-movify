@@ -88,6 +88,32 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+// Some networks reset a share of new connections to TMDB. A reset fails fast and
+// GET is safe to repeat, so reconnect before reporting an outage.
+const RECONNECT_CODES = new Set(['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET']);
+const MAX_RECONNECTS = 5;
+
+function connectionCode(err: unknown): string | undefined {
+  const cause = err instanceof Error ? (err.cause as { code?: unknown } | undefined) : undefined;
+  return typeof cause?.code === 'string' ? cause.code : undefined;
+}
+
+async function fetchWithReconnect(
+  request: () => Promise<Response>,
+  retryable: boolean,
+  signal: AbortSignal,
+): Promise<Response> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await request();
+    } catch (err) {
+      const code = connectionCode(err);
+      if (!retryable || !code || !RECONNECT_CODES.has(code) || attempt >= MAX_RECONNECTS) throw err;
+      await sleep(50 * (attempt + 1), signal);
+    }
+  }
+}
+
 export async function fetchJson(options: FetchJsonOptions): Promise<unknown> {
   const parsed = assertAllowedUrl(options.url, options.allowedHost);
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -102,13 +128,18 @@ export async function fetchJson(options: FetchJsonOptions): Promise<unknown> {
 
     let response: Response;
     try {
-      response = await fetchImpl(parsed.toString(), {
-        method: options.method ?? 'GET',
-        headers: options.headers,
-        body: options.body === undefined ? undefined : JSON.stringify(options.body),
-        redirect: 'error',
+      response = await fetchWithReconnect(
+        () =>
+          fetchImpl(parsed.toString(), {
+            method: options.method ?? 'GET',
+            headers: options.headers,
+            body: options.body === undefined ? undefined : JSON.stringify(options.body),
+            redirect: 'error',
+            signal,
+          }),
+        (options.method ?? 'GET') === 'GET',
         signal,
-      });
+      );
     } catch (err) {
       if (options.signal?.aborted) throw err;
       const service = serviceName(options.allowedHost);

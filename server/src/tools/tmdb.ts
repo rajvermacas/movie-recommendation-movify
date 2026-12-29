@@ -400,6 +400,13 @@ export function normalizeTmdbGenres(
   const raw = Array.isArray(value) ? value.join(',') : String(value);
   if (!raw.trim()) return undefined;
   const useAnd = raw.includes('|');
+  const negative = /-\d+/.exec(raw);
+  if (negative) {
+    throw new InvalidTmdbParamsError(
+      `Invalid ${field} "${raw.trim()}": genre id ${negative[0]} must be a positive integer (negative genre ids are not allowed).`,
+      field,
+    );
+  }
   let text = ` ${normalizeGenreText(raw)} `;
 
   const numbers: number[] = [];

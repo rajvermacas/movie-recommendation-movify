@@ -82,6 +82,20 @@ function normalizeValue(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+/**
+ * Canonical `movie:<id>` / `tv:<id>` ref, or undefined when missing/malformed.
+ * Malformed refs are never stored and existing malformed refs are treated as
+ * absent (name-based exclusion applies instead).
+ */
+export function canonicalTitleRef(ref: string | null | undefined): string | undefined {
+  if (!ref) return undefined;
+  const m = /^(movie|tv):(\d+)$/.exec(ref.trim());
+  if (!m) return undefined;
+  const id = Number(m[2]);
+  if (!Number.isInteger(id) || id <= 0) return undefined;
+  return `${m[1]}:${id}`;
+}
+
 function areContradictory(a: TasteKind, b: TasteKind): boolean {
   if (a === b) return true;
   if (POSITIVE_KINDS.has(a) && NEGATIVE_KINDS.has(b)) return true;
@@ -134,18 +148,25 @@ export function createMemory(db: DatabaseSync) {
       throw new Error('Taste value must not be empty.');
     }
     const normalized = normalizeValue(value);
-    const titleRef = input.titleRef ? sanitizeControlChars(input.titleRef, 64) || undefined : undefined;
+    // Never store a malformed ref: it is treated as absent (name-only entry).
+    const titleRef = canonicalTitleRef(
+      input.titleRef ? sanitizeControlChars(input.titleRef, 64) : undefined,
+    );
     const strength: TasteStrength = input.strength ?? 'usually';
     const source: TasteSource = input.source ?? 'said';
     const quote = sanitizeControlChars(input.quote ?? '', 240);
 
-    const existingRows = titleRef
-      ? (db
-          .prepare('SELECT * FROM taste WHERE normalized_value = ? OR title_ref = ?')
-          .all(normalized, titleRef) as TasteRow[])
-      : (db
-          .prepare('SELECT * FROM taste WHERE normalized_value = ?')
-          .all(normalized) as TasteRow[]);
+    // Match rows that this entry may contradict/replace: with a ref, rows for
+    // that exact title plus same-name rows that carry no ref; without a ref,
+    // same-name rows with no ref only. A different title sharing a name (a
+    // different ref) is never matched, so it can never be deleted by mistake.
+    const candidateRows = titleRef
+      ? (db.prepare('SELECT * FROM taste WHERE title_ref = ? OR normalized_value = ?').all(titleRef, normalized) as TasteRow[])
+      : (db.prepare('SELECT * FROM taste WHERE normalized_value = ?').all(normalized) as TasteRow[]);
+    const existingRows = candidateRows.filter((row) => {
+      const rowRef = canonicalTitleRef(row.title_ref);
+      return titleRef ? rowRef === titleRef || rowRef === undefined : rowRef === undefined;
+    });
 
     const replacedIds: string[] = [];
     for (const row of existingRows) {
@@ -227,15 +248,17 @@ export function createMemory(db: DatabaseSync) {
     const lovedNames = new Set<string>();
     for (const row of rows) {
       // Exact type+id always excludes. A normalised name only excludes when
-      // the entry carried no titleRef (a remake sharing the name stays allowed).
+      // the entry carried no valid titleRef — malformed refs count as absent,
+      // so a remake sharing the name stays allowed only for valid-ref entries.
+      const ref = canonicalTitleRef(row.title_ref);
       if (row.kind === 'seen') {
-        if (row.title_ref) seenRefs.add(row.title_ref);
+        if (ref) seenRefs.add(ref);
         else seenNames.add(row.normalized_value);
       } else if (row.kind === 'loved') {
-        if (row.title_ref) lovedRefs.add(row.title_ref);
+        if (ref) lovedRefs.add(ref);
         else lovedNames.add(row.normalized_value);
       } else {
-        if (row.title_ref) notForMeRefs.add(row.title_ref);
+        if (ref) notForMeRefs.add(ref);
         else notForMeNames.add(row.normalized_value);
       }
     }
@@ -247,12 +270,13 @@ export function createMemory(db: DatabaseSync) {
   ): string {
     const entries = list().slice(0, 50);
     const payload = entries.map((entry) => {
-      const attrs = entry.titleRef ? titleAttrs?.get(entry.titleRef) : undefined;
+      const ref = canonicalTitleRef(entry.titleRef);
+      const attrs = ref ? titleAttrs?.get(ref) : undefined;
       return {
         id: entry.id,
         kind: entry.kind,
         value: sanitizeControlChars(entry.value, 120),
-        ...(entry.titleRef ? { titleRef: sanitizeControlChars(entry.titleRef, 64) } : {}),
+        ...(ref ? { titleRef: ref } : {}),
         ...(attrs?.genres && attrs.genres.length > 0
           ? { genres: attrs.genres.slice(0, 6).map((g) => sanitizeControlChars(g, 40)) }
           : {}),

@@ -556,12 +556,12 @@ describe('agent', () => {
     }
   });
 
-  it('pickFinalStepText returns only the last non-empty step text', () => {
+  it('pickFinalStepText returns only the last step text, never earlier narration', () => {
     assert.equal(
       pickFinalStepText(['Let me pick the strongest.', 'That search hit a snag.', "Here's **High and Low**."]),
       "Here's **High and Low**.",
     );
-    assert.equal(pickFinalStepText(['Narration.', '  ', '']), 'Narration.');
+    assert.equal(pickFinalStepText(['Narration.', '  ', '']), '');
     assert.equal(pickFinalStepText(['', '  ']), '');
     assert.equal(pickFinalStepText([]), '');
   });
@@ -774,5 +774,175 @@ describe('agent', () => {
     } finally {
       db.close();
     }
+  });
+
+  it('remember_taste resolves missing/malformed refs via search and verifies given refs', async () => {
+    const searchResult = (id: number, year: string) => ({
+      id,
+      media_type: 'movie',
+      title: 'Parasite',
+      release_date: `${year}-01-01`,
+      overview: 'A family schemes.',
+      poster_path: '/parasite.jpg',
+      vote_average: 8.5,
+      vote_count: 18000,
+      original_language: 'ko',
+      genre_ids: [53, 18],
+    });
+    const makeSearchFetch = (results: unknown[]): typeof fetch =>
+      async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname === '/3/search/multi') {
+          return new Response(JSON.stringify({ results }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.pathname === '/3/movie/496243') {
+          return new Response(
+            JSON.stringify({
+              id: 496243,
+              title: 'Parasite',
+              release_date: '2019-05-30',
+              overview: 'A family schemes.',
+              vote_average: 8.5,
+              vote_count: 18000,
+              original_language: 'ko',
+              genres: [{ id: 53, name: 'Thriller' }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(JSON.stringify({ status_message: 'Not found' }), { status: 404 });
+      };
+
+    async function runRemember(fetchImpl: typeof fetch, toolInput: Record<string, unknown>) {
+      let step = 0;
+      const model = new MockLanguageModelV4({
+        doStream: async () => {
+          step += 1;
+          if (step === 1) {
+            return {
+              stream: simulateReadableStream({
+                chunks: toolCallsStream([{ id: 'tc1', name: 'remember_taste', input: toolInput }]),
+              }),
+            };
+          }
+          return { stream: simulateReadableStream({ chunks: textStream('Noted.') }) };
+        },
+      });
+      const { db, deps } = makeDeps(model, fetchImpl);
+      try {
+        await runAgent(deps, {
+          conversationId: 'conv-ref-resolve',
+          message: 'I loved Parasite',
+          emit: () => {},
+        });
+        return deps.memory.list();
+      } finally {
+        db.close();
+      }
+    }
+
+    // Malformed ref "movie/496243" -> resolved by exact-name search.
+    const malformed = await runRemember(makeSearchFetch([searchResult(496243, '2019')]), {
+      kind: 'loved',
+      value: 'Parasite',
+      titleRef: 'movie/496243',
+      strength: 'always',
+      quote: 'loved Parasite',
+    });
+    assert.equal(malformed.length, 1);
+    assert.equal(malformed[0]?.titleRef, 'movie:496243');
+
+    // Given ref verified NOT to be that title -> search resolves the real one.
+    const wrongRef = await runRemember(makeSearchFetch([searchResult(496243, '2019')]), {
+      kind: 'loved',
+      value: 'Parasite',
+      titleRef: 'movie:999999',
+      strength: 'always',
+      quote: 'loved Parasite',
+    });
+    assert.equal(wrongRef[0]?.titleRef, 'movie:496243');
+
+    // Ambiguous exact-name search (two Parasites, no year) -> name only, no ref.
+    const ambiguous = await runRemember(
+      makeSearchFetch([searchResult(496243, '2019'), searchResult(555, '2023')]),
+      {
+        kind: 'loved',
+        value: 'Parasite',
+        strength: 'always',
+        quote: 'loved Parasite',
+      },
+    );
+    assert.equal(ambiguous.length, 1);
+    assert.equal(ambiguous[0]?.titleRef, undefined);
+  });
+
+  it('empty final step never shows earlier narration; neutral sentence when titles were shown/opened', async () => {
+    const textPlusTool = (text: string, name: string, input: Record<string, unknown>, id: string) => [
+      { type: 'stream-start', warnings: [] },
+      { type: 'text-start', id: 't1' },
+      { type: 'text-delta', id: 't1', delta: text },
+      { type: 'text-end', id: 't1' },
+      { type: 'tool-call', toolCallId: id, toolName: name, input: JSON.stringify(input) },
+      { type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage: EMPTY_USAGE },
+    ] as LanguageModelV4StreamPart[];
+
+    async function runCase(first: LanguageModelV4StreamPart[]) {
+      let step = 0;
+      const model = new MockLanguageModelV4({
+        doStream: async () => {
+          step += 1;
+          if (step === 1) {
+            return { stream: simulateReadableStream({ chunks: first }) };
+          }
+          // Final step: a tool call with no text at all.
+          return {
+            stream: simulateReadableStream({
+              chunks: toolCallsStream([{ id: `tc-final-${step}`, name: 'read_taste', input: {} }]),
+            }),
+          };
+        },
+      });
+      const { db, deps } = makeDeps(model, makeTmdbMockFetch({ 200: { title: 'Fresh Gem' } }));
+      const events: AgentEvent[] = [];
+      try {
+        const res = await runAgent({ ...deps, maxSteps: 2 }, {
+          conversationId: `conv-neutral-${Math.random()}`,
+          message: 'Recommend something',
+          emit: (ev) => {
+            events.push(ev);
+          },
+        });
+        return { res, events };
+      } finally {
+        db.close();
+      }
+    }
+
+    // Titles shown -> neutral sentence, no narration leaked.
+    const shown = await runCase(
+      textPlusTool('Let me pick the strongest.', 'show_titles', {
+        items: [{ id: 200, type: 'movie', reason: 'Great pick' }],
+      }, 'tc1'),
+    );
+    assert.equal(shown.res.text, 'Here is my pick.');
+    const shownMsg = shown.events.find((e) => e.type === 'message');
+    assert.ok(shownMsg && shownMsg.type === 'message');
+    assert.equal(shownMsg.text.includes('strongest'), false);
+
+    // Title opened -> neutral opened sentence.
+    const opened = await runCase(
+      textPlusTool('Opening it for you now.', 'open_title', { type: 'movie', id: 200 }, 'tc1'),
+    );
+    assert.equal(opened.res.text, "I've opened Fresh Gem.");
+
+    // Nothing shown/opened -> existing empty-answer/max-steps error, no message.
+    const nothing = await runCase(textPlusTool('Let me look into that.', 'read_taste', {}, 'tc1'));
+    assert.equal(nothing.events.some((e) => e.type === 'message'), false);
+    const errEvent = nothing.events.find((e) => e.type === 'error');
+    assert.ok(errEvent && errEvent.type === 'error');
+    assert.match(errEvent.message, /maximum number of steps/i);
   });
 });

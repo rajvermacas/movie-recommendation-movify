@@ -529,7 +529,8 @@ function fetchSpecs(now: Date, allowKidsAnimation = false): FetchSpec[] {
           minRating: 7.2,
           minVotes: range.min,
           maxVotes: range.max,
-          withoutGenres: excludedGenresParam,
+          // The vault never shows children's titles, whatever the taste.
+          withoutGenres: EXCLUDED_GENRES_PARAM,
           // Released at least 2 years ago (primary_release_date.lte for
           // movies, first_air_date.lte for series, via yearTo).
           yearTo: cutoffYear,
@@ -582,9 +583,10 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
   for (const entry of input.entries) {
     if (entry.kind !== 'loved' && entry.kind !== 'seen' && entry.kind !== 'not_for_me') continue;
     const parsed = parseTitleRef(entry.titleRef);
-    if (entry.titleRef?.trim()) {
-      if (parsed) titleExclusionRefs.add(`${parsed.type}:${parsed.id}`);
+    if (parsed) {
+      titleExclusionRefs.add(`${parsed.type}:${parsed.id}`);
     } else {
+      // Missing or malformed ref: treated as absent, so exclude by name.
       titleExclusionNames.add(normalizeExclusionName(entry.value));
     }
   }
@@ -597,12 +599,14 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
       const name = normalizeExclusionName(card.title);
       if (titleExclusionNames.has(name)) return false;
       if (card.genreIds.some((g) => EXCLUDED_GENRE_ID_SET.has(g))) {
-        // Animated kids titles are allowed only when the vault likes animation for kids.
+        // Animated kids titles are allowed in the galaxy only when the taste
+        // likes animation for kids. The vault never shows children's titles.
         const onlyKidsExcluded = card.genreIds
           .filter((g) => EXCLUDED_GENRE_ID_SET.has(g))
           .every((g) => g === 10762);
-        if (!(prefs.likesKidsAnimation && onlyKidsExcluded && card.genreIds.includes(16))) return false;
+        if (!(section === 'galaxy' && prefs.likesKidsAnimation && onlyKidsExcluded && card.genreIds.includes(16))) return false;
       }
+      if (section === 'vault' && isChildrensAnimatedTitle(card)) return false;
       if (isChildrensAnimatedTitle(card) && !prefs.likesKidsAnimation) {
         const franchise = matchedChildrensFranchise(card.title);
         if (!franchise || !prefs.likedChildrensFranchises.has(franchise)) return false;
@@ -725,51 +729,72 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
       if ((prefs.moodWeights.get(mood) ?? 0) > 0) return true;
       return false;
     };
-    // Caps are proportions of the intended galaxy size (limit), so a thin
-    // pool still returns what it has instead of being capped down to nothing.
-    const balanceTarget = limit;
-    const moodCap =
+    // Balance caps count against the real galaxy size: the number of picks
+    // we can actually make, min(limit, eligible candidates). Picking runs in
+    // a fixed stepwise sequence of passes — caps are relaxed only when the
+    // earlier passes cannot fill the feed — so a thin pool still returns its
+    // candidates instead of a nearly empty feed. No unbounded loops.
+    const eligibleUniqueCount = new Set(sequence.map(({ card }) => `${card.type}:${card.id}`)).size;
+    const balanceTarget = section === 'galaxy' ? Math.min(limit, eligibleUniqueCount) : limit;
+    const moodCapTarget =
       section === 'galaxy' && balanceTarget > 0
         ? Math.max(1, Math.floor(balanceTarget * 0.4))
         : Number.POSITIVE_INFINITY;
-    const languageCap =
+    const languageCapTarget =
       section === 'galaxy' && balanceTarget > 0
         ? Math.max(1, Math.floor(balanceTarget * 0.35))
         : Number.POSITIVE_INFINITY;
-    let nonMatchEligible = 0;
+    const moodCapLimit =
+      section === 'galaxy' ? Math.max(1, Math.floor(limit * 0.4)) : Number.POSITIVE_INFINITY;
+    const languageCapLimit =
+      section === 'galaxy' ? Math.max(1, Math.floor(limit * 0.35)) : Number.POSITIVE_INFINITY;
+    let reachableNonMatch = 0;
     if (section === 'galaxy') {
       const firstByRef = new Map<string, { entry: PreparedEntry; card: TitleCard }>();
       for (const item of sequence) {
         const ref = `${item.card.type}:${item.card.id}`;
         if (!firstByRef.has(ref)) firstByRef.set(ref, item);
       }
+      let animatedNonMatch = 0;
       for (const item of firstByRef.values()) {
-        if (!matchesTaste(item.entry, item.card)) nonMatchEligible += 1;
+        if (matchesTaste(item.entry, item.card)) continue;
+        if (item.card.genreIds.includes(16)) animatedNonMatch += 1;
+        else reachableNonMatch += 1;
       }
+      reachableNonMatch += Math.min(animatedNonMatch, maxAnimated);
     }
     const discoveryReserve =
       section === 'galaxy' && balanceTarget > 0
-        ? Math.min(Math.ceil(balanceTarget * 0.2), nonMatchEligible)
+        ? Math.min(Math.ceil(balanceTarget * 0.2), reachableNonMatch)
         : 0;
     const matchedCap = discoveryReserve > 0 ? balanceTarget - discoveryReserve : Number.POSITIVE_INFINITY;
     const moodCounts = new Map<Mood, number>();
     const languageCounts = new Map<string, number>();
     let matchedCount = 0;
 
-    const tryPick = (entry: PreparedEntry, card: TitleCard, enforceTypeQuota: boolean): boolean => {
+    type PickPass = {
+      enforceTypeQuota: boolean;
+      /** 'target' caps vs real size, 'limit' caps vs intended size, or none. */
+      balance: 'target' | 'limit' | 'none';
+      enforceReserve: boolean;
+      enforceAnimated: boolean;
+    };
+    const tryPick = (entry: PreparedEntry, card: TitleCard, pass: PickPass): boolean => {
       const ref = `${card.type}:${card.id}`;
       if (seen.has(ref)) return false;
       const animated = card.genreIds.includes(16);
-      if (animated && animatedCount >= maxAnimated) return false;
+      if (pass.enforceAnimated && animated && animatedCount >= maxAnimated) return false;
       const mood = moodFor(card.genreIds);
       const languageKey = card.language ?? entry.bucket.language;
       const isMatch = matchesTaste(entry, card);
-      if (section === 'galaxy') {
+      if (section === 'galaxy' && pass.balance !== 'none') {
+        const moodCap = pass.balance === 'target' ? moodCapTarget : moodCapLimit;
+        const languageCap = pass.balance === 'target' ? languageCapTarget : languageCapLimit;
         if ((moodCounts.get(mood) ?? 0) >= moodCap) return false;
         if ((languageCounts.get(languageKey) ?? 0) >= languageCap) return false;
-        if (isMatch && matchedCount >= matchedCap) return false;
+        if (pass.enforceReserve && isMatch && matchedCount >= matchedCap) return false;
       }
-      if (enforceTypeQuota && tvTarget !== null && movieTarget !== null) {
+      if (pass.enforceTypeQuota && tvTarget !== null && movieTarget !== null) {
         const cap = card.type === 'tv' ? tvTarget : movieTarget;
         if (typeCounts[card.type] >= cap) return false;
       }
@@ -790,14 +815,18 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
       return true;
     };
 
-    for (const { entry, card } of sequence) {
+    const pickPasses: PickPass[] = [
+      { enforceTypeQuota: true, balance: 'target', enforceReserve: true, enforceAnimated: true },
+      { enforceTypeQuota: false, balance: 'target', enforceReserve: true, enforceAnimated: true },
+      { enforceTypeQuota: false, balance: 'target', enforceReserve: false, enforceAnimated: true },
+      { enforceTypeQuota: false, balance: 'limit', enforceReserve: false, enforceAnimated: true },
+      { enforceTypeQuota: false, balance: 'none', enforceReserve: false, enforceAnimated: false },
+    ];
+    for (const pass of pickPasses) {
       if (picked.length >= limit) break;
-      tryPick(entry, card, true);
-    }
-    if (picked.length < limit) {
       for (const { entry, card } of sequence) {
         if (picked.length >= limit) break;
-        tryPick(entry, card, false);
+        tryPick(entry, card, pass);
       }
     }
     return { picked, seen, matchedPreference };

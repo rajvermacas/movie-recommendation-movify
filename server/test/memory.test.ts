@@ -174,6 +174,56 @@ describe('memory store', () => {
     }
   });
 
+  it('never deletes a different title that shares a name', () => {
+    const db = openDatabase(':memory:');
+    try {
+      const memory = createMemory(db);
+      memory.remember({ kind: 'loved', value: 'Dune', titleRef: 'movie:1' });
+      memory.remember({ kind: 'not_for_me', value: 'Dune', titleRef: 'tv:2' });
+      const entries = memory.list();
+      assert.equal(entries.length, 2, 'both titles survive');
+      assert.ok(entries.some((e) => e.kind === 'loved' && e.titleRef === 'movie:1'));
+      assert.ok(entries.some((e) => e.kind === 'not_for_me' && e.titleRef === 'tv:2'));
+
+      // A ref entry may replace a same-name row that carries no ref.
+      memory.remember({ kind: 'loved', value: 'Arrival' });
+      memory.remember({ kind: 'not_for_me', value: 'Arrival', titleRef: 'movie:3' });
+      const arrival = memory.list().filter((e) => e.value === 'Arrival');
+      assert.equal(arrival.length, 1);
+      assert.equal(arrival[0]?.kind, 'not_for_me');
+      assert.equal(arrival[0]?.titleRef, 'movie:3');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('never stores a malformed titleRef and treats existing malformed refs as absent', () => {
+    const db = openDatabase(':memory:');
+    try {
+      const memory = createMemory(db);
+      const stored = memory.remember({
+        kind: 'loved',
+        value: 'Parasite',
+        titleRef: 'movie/496243',
+      });
+      assert.equal(stored.entry?.titleRef, undefined, 'malformed ref dropped at write');
+      let excluded = memory.getExcludedSets();
+      assert.ok(excluded.lovedNames.has('parasite'), 'name exclusion applies');
+      assert.equal(excluded.lovedRefs.size, 0);
+
+      // Pre-existing malformed row (as written by older code).
+      db.prepare(
+        `INSERT INTO taste (id, kind, value, normalized_value, title_ref, strength, source, quote, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run('legacy-1', 'seen', 'Oldboy', 'oldboy', 'movie: 123', 'always', 'said', 'q', 1);
+      excluded = memory.getExcludedSets();
+      assert.ok(excluded.seenNames.has('oldboy'), 'legacy malformed ref counts as absent');
+      assert.equal(excluded.seenRefs.has('movie: 123'), false);
+    } finally {
+      db.close();
+    }
+  });
+
   it('formatForPrompt includes compact loved-title attributes inside the delimited block', () => {
     const db = openDatabase(':memory:');
     try {
