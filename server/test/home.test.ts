@@ -1069,18 +1069,195 @@ describe('/api/home/fresh', () => {
     );
   });
 
+  it('genre mapping between film and TV ids, films-only where TV has no equal', async () => {
+    const { genreIdsForType, isKnownGenreId } = await import('../src/home.ts');
+    assert.deepEqual(genreIdsForType(28, 'tv'), [10759]);
+    assert.deepEqual(genreIdsForType(12, 'tv'), [10759]);
+    assert.deepEqual(genreIdsForType(10759, 'movie'), [28]);
+    assert.deepEqual(genreIdsForType(878, 'tv'), [10765]);
+    assert.deepEqual(genreIdsForType(14, 'tv'), [10765]);
+    assert.deepEqual(genreIdsForType(10765, 'movie'), [878, 14]);
+    assert.deepEqual(genreIdsForType(10752, 'tv'), [10768]);
+    assert.deepEqual(genreIdsForType(10768, 'movie'), [10752]);
+    assert.deepEqual(genreIdsForType(18, 'tv'), [18]);
+    assert.equal(genreIdsForType(53, 'tv'), null, 'thriller is film-only');
+    assert.equal(genreIdsForType(27, 'tv'), null, 'horror is film-only');
+    assert.equal(genreIdsForType(10749, 'tv'), null, 'romance is film-only');
+    assert.deepEqual(genreIdsForType(10762, 'movie'), [10751]);
+    assert.ok(isKnownGenreId(53));
+    assert.equal(isKnownGenreId(9999), false);
+  });
+
+  function categoryPoolDiscover() {
+    const langs = ['en', 'ko', 'ja', 'fr', 'de', 'hi', 'es', 'it'];
+    let seq = 0;
+    const mk = (type: 'movie' | 'tv', genreIds: number[], title: string, lang = 'en'): TitleCard => ({
+      id: 8000 + seq++ * 3,
+      type,
+      title,
+      year: '2020',
+      overview: 'Overview.',
+      posterUrl: '/poster.jpg',
+      backdropUrl: null,
+      rating: 8.0,
+      votes: 5000,
+      language: lang,
+      genreIds,
+    });
+    const galaxy: TitleCard[] = [
+      // Thriller-dark movies (both-match candidates for genre53+dark)
+      ...Array.from({ length: 10 }, (_, i) => mk('movie', [53, 18], `Thriller Dark ${i}`)),
+      // Thriller-mind movies (genre fill when dark match is scarce)
+      ...Array.from({ length: 12 }, (_, i) => mk('movie', [878, 53], `Orbit Thriller ${i}`)),
+      mk('movie', [27], 'Horror Film'),
+      mk('movie', [16, 10751], 'Family Animation Film'),
+      mk('movie', [16, 35], 'Pokémon Movie'),
+      mk('movie', [99], 'Documentary Film'),
+      mk('movie', [28, 878], 'Action Orbit Film'),
+      mk('tv', [10759, 80], 'Action Crime Series'),
+      mk('tv', [10765, 9648], 'Orbit Mystery Series'),
+      mk('tv', [16, 10762], 'Rainbow Pup Academy'),
+      mk('tv', [14], 'Fantasy Series'),
+      ...Array.from({ length: 15 }, (_, i) => mk(i % 2 ? 'tv' : 'movie', [18], `Ko Drama ${i}`, 'ko')),
+      ...Array.from({ length: 20 }, (_, i) => mk(i % 2 ? 'tv' : 'movie', [18], `World Drama ${i}`, langs[i % langs.length]!)),
+    ];
+    const vault: TitleCard[] = galaxy
+      .filter((c) => c.title.includes('Family Animation') || c.title.includes('Thriller Dark'))
+      .map((c) => ({ ...c, id: c.id + 500000, votes: 800, rating: 7.6, year: '2001' }));
+    return async (params: { type: string; maxVotes?: number }) =>
+      (params.maxVotes !== undefined ? vault : galaxy).filter((c) => c.type === params.type);
+  }
+
+  it('genre filter really matches the mapped genre on films and series', async () => {
+    const discover = categoryPoolDiscover();
+    const action = await buildFreshHomeFeed({
+      discover, entries: [], excludedRefs: new Set(), excludedNames: new Set(),
+      view: 'galaxy', round: 1, excludeRefs: [], category: { genreId: 28 },
+    });
+    assert.ok(action.titles.length > 0);
+    assert.ok(action.titles.every((t) => t.genreIds.includes(t.type === 'tv' ? 10759 : 28)));
+    assert.ok(action.titles.some((t) => t.type === 'movie') && action.titles.some((t) => t.type === 'tv'));
+    assert.deepEqual(action.category, { genre: { id: 28, name: 'Action' }, mood: null, vibe: null });
+    assert.equal(action.relaxed, false);
+
+    const thriller = await buildFreshHomeFeed({
+      discover, entries: [], excludedRefs: new Set(), excludedNames: new Set(),
+      view: 'galaxy', round: 1, excludeRefs: [], category: { genreId: 53 },
+    });
+    assert.ok(thriller.titles.length > 0);
+    assert.ok(thriller.titles.every((t) => t.type === 'movie' && t.genreIds.includes(53)), 'thriller is films-only, never guessed on TV');
+  });
+
+  it('mood filter checks moodFor exactly; both filter relaxes to genre fill under 8', async () => {
+    const discover = categoryPoolDiscover();
+    const dark = await buildFreshHomeFeed({
+      discover, entries: [], excludedRefs: new Set(), excludedNames: new Set(),
+      view: 'galaxy', round: 1, excludeRefs: [], category: { mood: 'dark' },
+    });
+    assert.ok(dark.titles.length >= 8);
+    assert.ok(dark.titles.every((t) => t.mood === 'dark'));
+    assert.deepEqual(dark.category, { genre: null, mood: 'dark', vibe: null });
+
+    const both = await buildFreshHomeFeed({
+      discover, entries: [], excludedRefs: new Set(), excludedNames: new Set(),
+      view: 'galaxy', round: 1, excludeRefs: [], category: { genreId: 53, mood: 'dark' },
+    });
+    assert.equal(both.relaxed, false, '10 thriller-dark titles exist, no relaxation');
+    assert.equal(both.titles.length, 10);
+    assert.ok(both.titles.every((t) => t.mood === 'dark' && t.genreIds.includes(53)));
+
+    const scarceDiscover = async (params: { type: string; maxVotes?: number }) => {
+      const all = categoryPoolDiscover();
+      const pool = await all(params);
+      return pool.filter((c) => !c.title.startsWith('Thriller Dark') || c.title.endsWith('0') || c.title.endsWith('1') || c.title.endsWith('2'));
+    };
+    const relaxed = await buildFreshHomeFeed({
+      discover: scarceDiscover, entries: [], excludedRefs: new Set(), excludedNames: new Set(),
+      view: 'galaxy', round: 1, excludeRefs: [], category: { genreId: 53, mood: 'dark' },
+    });
+    assert.equal(relaxed.relaxed, true);
+    assert.ok(relaxed.titles.length >= 8, 'filled with genre matches');
+    assert.ok(relaxed.titles.slice(0, 3).every((t) => t.mood === 'dark' && t.genreIds.includes(53)));
+    assert.ok(relaxed.titles.every((t) => t.genreIds.includes(53)), 'fill is genre-only, still thriller');
+  });
+
+  it('explicit genre overrides avoid; children only for explicit Family/Animation/Kids and never in vault', async () => {
+    const discover = categoryPoolDiscover();
+    const horror = await buildFreshHomeFeed({
+      discover,
+      entries: [freshEntry('horror movies', 'avoid')],
+      excludedRefs: new Set(), excludedNames: new Set(),
+      view: 'galaxy', round: 1, excludeRefs: [], category: { genreId: 27 },
+    });
+    assert.ok(horror.titles.some((t) => t.genreIds.includes(27)), 'explicitly chosen avoided genre is allowed');
+    const horrorBlocked = await buildFreshHomeFeed({
+      discover,
+      entries: [freshEntry('horror movies', 'avoid')],
+      excludedRefs: new Set(), excludedNames: new Set(),
+      view: 'galaxy', round: 1, excludeRefs: [],
+    });
+    assert.ok(horrorBlocked.titles.every((t) => !t.genreIds.includes(27)));
+
+    const family = await buildFreshHomeFeed({
+      discover, entries: [], excludedRefs: new Set(), excludedNames: new Set(),
+      view: 'galaxy', round: 1, excludeRefs: [], category: { genreId: 10751 },
+    });
+    assert.ok(family.titles.some((t) => t.title === 'Family Animation Film'), 'explicit Family allows kids animation in galaxy');
+
+    const animation = await buildFreshHomeFeed({
+      discover, entries: [], excludedRefs: new Set(), excludedNames: new Set(),
+      view: 'galaxy', round: 1, excludeRefs: [], category: { genreId: 16 },
+    });
+    assert.ok(animation.titles.some((t) => t.title === 'Pokémon Movie'), 'explicit Animation allows franchise in galaxy');
+    assert.ok(animation.titles.some((t) => t.title === 'Rainbow Pup Academy'), 'explicit Animation allows kids show in galaxy');
+
+    const dreamy = await buildFreshHomeFeed({
+      discover, entries: [], excludedRefs: new Set(), excludedNames: new Set(),
+      view: 'galaxy', round: 1, excludeRefs: [], category: { mood: 'dreamy' },
+    });
+    assert.ok(dreamy.titles.every((t) => t.title !== 'Pokémon Movie' && t.title !== 'Family Animation Film' && t.title !== 'Rainbow Pup Academy'),
+      'mood-only category does not unlock children (explicit genre required)');
+    assert.ok(dreamy.titles.every((t) => t.mood === 'dreamy'));
+
+    const vaultFamily = await buildFreshHomeFeed({
+      discover, entries: [], excludedRefs: new Set(), excludedNames: new Set(),
+      view: 'vault', round: 1, excludeRefs: [], category: { genreId: 10751 },
+    });
+    assert.ok(vaultFamily.titles.every((t) => t.title !== 'Family Animation Film'), 'vault never shows children even for explicit Family');
+  });
+
+  it('language cap stays under a category while mood cap is bypassed', async () => {
+    const discover = categoryPoolDiscover();
+    const drama = await buildFreshHomeFeed({
+      discover, entries: [], excludedRefs: new Set(), excludedNames: new Set(),
+      view: 'galaxy', round: 1, excludeRefs: [], category: { genreId: 18 },
+    });
+    const koCount = drama.titles.filter((t) => t.language === 'ko').length;
+    assert.ok(drama.titles.length === 24);
+    assert.ok(koCount <= 8, `language cap respected (ko=${koCount})`);
+    assert.ok(drama.titles.every((t) => t.genreIds.includes(18)));
+  });
+
   it('HTTP validation and shape', async () => {
     const db = openDatabase(':memory:');
     try {
       const app = createApp({ config: loadConfig({ TMDB_API_TOKEN: 'tok' }), db, fetchImpl: makeFetch() });
       const ok = await app.request('http://127.0.0.1:8788/api/home/fresh?view=galaxy&round=1');
       assert.equal(ok.status, 200);
-      const body = (await ok.json()) as { titles: HomeTitle[]; personalised: boolean; recycled: boolean };
+      const body = (await ok.json()) as {
+        titles: HomeTitle[];
+        personalised: boolean;
+        recycled: boolean;
+        relaxed: boolean;
+        category: { genre: { id: number; name: string } | null; mood: string | null };
+      };
       assert.equal(body.titles.length, 24);
       assert.equal(body.recycled, false);
       assert.equal(body.personalised, false);
       assert.ok(body.titles.every((t) => t.overview === '' && typeof t.mood === 'string'));
-      assert.deepEqual(Object.keys(body).sort(), ['personalised', 'recycled', 'titles']);
+      assert.deepEqual(Object.keys(body).sort(), ['category', 'personalised', 'recycled', 'relaxed', 'titles']);
+      assert.deepEqual(body.category, { genre: null, mood: null, vibe: null });
+      assert.equal(body.relaxed, false);
 
       const vault = await app.request('http://127.0.0.1:8788/api/home/fresh?view=vault&round=1');
       assert.equal(vault.status, 200);
@@ -1095,8 +1272,35 @@ describe('/api/home/fresh', () => {
       const secondBody = (await second.json()) as { titles: HomeTitle[]; recycled: boolean };
       assert.equal(secondBody.titles.length, 24);
 
+      // Category filters over HTTP.
+      const byGenre = await app.request('http://127.0.0.1:8788/api/home/fresh?view=galaxy&round=1&genre=28');
+      assert.equal(byGenre.status, 200);
+      const byGenreBody = (await byGenre.json()) as {
+        titles: HomeTitle[];
+        category: { genre: { id: number; name: string } | null; mood: string | null };
+        relaxed: boolean;
+      };
+      assert.deepEqual(byGenreBody.category, { genre: { id: 28, name: 'Action' }, mood: null, vibe: null });
+      assert.ok(byGenreBody.titles.length > 0);
+      assert.ok(byGenreBody.titles.every((t) => t.genreIds.includes(t.type === 'tv' ? 10759 : 28)));
+
+      const byMood = await app.request('http://127.0.0.1:8788/api/home/fresh?view=galaxy&round=1&mood=DARK');
+      assert.equal(byMood.status, 200);
+      const byMoodBody = (await byMood.json()) as { titles: HomeTitle[]; category: { mood: string | null } };
+      assert.equal(byMoodBody.category.mood, 'dark');
+      assert.ok(byMoodBody.titles.length > 0 && byMoodBody.titles.every((t) => t.mood === 'dark'));
+
+      const both = await app.request('http://127.0.0.1:8788/api/home/fresh?view=galaxy&round=1&genre=28&mood=dark');
+      assert.equal(both.status, 200);
+      const bothBody = (await both.json()) as { titles: HomeTitle[]; relaxed: boolean };
+      assert.equal(typeof bothBody.relaxed, 'boolean');
+      assert.ok(bothBody.titles.every((t) => t.genreIds.includes(t.type === 'tv' ? 10759 : 28)));
+
       for (const bad of [
         'view=foo&round=1',
+        'view=galaxy&round=1&genre=9999',
+        'view=galaxy&round=1&genre=abc',
+        'view=galaxy&round=1&mood=romantic',
         'view=galaxy&round=0',
         'view=galaxy&round=501',
         'view=galaxy&round=abc',

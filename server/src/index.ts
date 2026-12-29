@@ -17,8 +17,12 @@ import { createWebClient } from './tools/web.ts';
 import { runAgent, uiStateSchema } from './agent.ts';
 import type { AgentEvent } from './agent.ts';
 import { UpstreamError } from './http.ts';
-import { buildFreshHomeFeed, buildHomeFeed, moodFor, parseTitleRef } from './home.ts';
+import { MOODS, buildFreshHomeFeed, buildHomeFeed, isKnownGenreId, moodFor, parseTitleRef } from './home.ts';
+import type { Mood } from './home.ts';
 import { createSynopsisService } from './synopsis.ts';
+import { VIBES, createVibesService, isVibeId, vibeLabel, vibeRefKey } from './vibes.ts';
+import type { TitleCard } from './tools/tmdb.ts';
+import type { VibeTagInput } from './vibes.ts';
 
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_MESSAGE_LENGTH = 4000;
@@ -98,15 +102,48 @@ export function createApp(deps: AppDeps): Hono {
     deps.modelFactory ?? ((sessionId) => createModel(deps.config, sessionId));
 
   const reasoningOptions = getReasoningProviderOptions(deps.config);
+  const lowReasoningProviderOptions = {
+    ...reasoningOptions,
+    openai: { ...reasoningOptions.openai, reasoningEffort: 'low' as const },
+  };
   const synopsisService = createSynopsisService({
     db: deps.db,
     modelFactory,
     // Small synopses do not need deep reasoning.
-    providerOptions: {
-      ...reasoningOptions,
-      openai: { ...reasoningOptions.openai, reasoningEffort: 'low' as const },
-    },
+    providerOptions: lowReasoningProviderOptions,
   });
+  const vibesService = createVibesService({
+    db: deps.db,
+    modelFactory,
+    providerOptions: lowReasoningProviderOptions,
+  });
+
+  async function detailsToVibeInput(card: TitleCard, signal?: AbortSignal): Promise<VibeTagInput | null> {
+    try {
+      const details = await tmdb.getTitleDetails(card.type, card.id, signal);
+      return {
+        type: details.type,
+        id: details.id,
+        title: details.title,
+        year: details.year,
+        genres: details.genres,
+        language: details.language,
+        keywords: details.keywords,
+        overview: details.overview,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  const tagVibesForCards = async (cards: readonly TitleCard[], signal?: AbortSignal) => {
+    const inputs: VibeTagInput[] = [];
+    for (let i = 0; i < cards.length; i += 3) {
+      const chunk = await Promise.all(cards.slice(i, i + 3).map((card) => detailsToVibeInput(card, signal)));
+      for (const input of chunk) if (input) inputs.push(input);
+    }
+    return vibesService.tagBatch(inputs);
+  };
 
   const activeRuns = new Map<string, AbortController>();
 
@@ -120,6 +157,8 @@ export function createApp(deps: AppDeps): Hono {
       // is reflected in the next feed at once.
       getTitleDetails: (type: 'movie' | 'tv', id: number, s?: AbortSignal) =>
         tmdb.getTitleDetails(type, id, s),
+      searchKeywords: (query: string, s?: AbortSignal) => tmdb.searchKeywords(query, s),
+      tagVibes: tagVibesForCards,
       entries: memory.list(),
       excludedRefs: new Set([...excluded.seenRefs, ...excluded.notForMeRefs, ...excluded.lovedRefs]),
       excludedNames: new Set([...excluded.seenNames, ...excluded.notForMeNames, ...excluded.lovedNames]),
@@ -419,6 +458,35 @@ export function createApp(deps: AppDeps): Hono {
         return c.json({ error: 'round must be an integer between 1 and 500.' }, 400);
       }
     }
+    const genreRaw = c.req.query('genre');
+    let genreId: number | null = null;
+    if (genreRaw !== undefined && genreRaw.trim() !== '') {
+      if (!/^\d+$/.test(genreRaw.trim()) || !isKnownGenreId(Number(genreRaw.trim()))) {
+        return c.json(
+          { error: `Unknown genre id "${genreRaw}". Use a TMDB genre id such as 28 (Action) or 53 (Thriller).` },
+          400,
+        );
+      }
+      genreId = Number(genreRaw.trim());
+    }
+    const moodRaw = c.req.query('mood');
+    let mood: Mood | null = null;
+    if (moodRaw !== undefined && moodRaw.trim() !== '') {
+      const normalizedMood = moodRaw.trim().toLowerCase();
+      if (!(MOODS as readonly string[]).includes(normalizedMood)) {
+        return c.json({ error: `Unknown mood "${moodRaw}". Use one of: ${MOODS.join(', ')}.` }, 400);
+      }
+      mood = normalizedMood as Mood;
+    }
+    const vibeRaw = c.req.query('vibe');
+    let vibe: import('./vibes.ts').VibeId | null = null;
+    if (vibeRaw !== undefined && vibeRaw.trim() !== '') {
+      const normalizedVibe = vibeRaw.trim();
+      if (!isVibeId(normalizedVibe)) {
+        return c.json({ error: `Unknown vibe "${vibeRaw}". Use an id from /api/vibes/list.` }, 400);
+      }
+      vibe = normalizedVibe;
+    }
     const excludeRaw = c.req.query('exclude') ?? '';
     const excludeRefs: string[] = [];
     if (excludeRaw.trim() !== '') {
@@ -441,6 +509,7 @@ export function createApp(deps: AppDeps): Hono {
         view,
         round,
         excludeRefs,
+        category: { genreId, mood, vibe },
       });
       return c.json(fresh);
     } catch (err) {
@@ -497,6 +566,7 @@ export function createApp(deps: AppDeps): Hono {
         // Raw TMDB overviews can spoil; never send them to the browser.
         overview: '',
         synopsis: synopsisService.getCached(type, id),
+        vibes: vibesService.getCached(type, id),
         mood: moodFor(details.genreIds, details.rating),
         ratings: ratingsResult,
         ...(ratingsError ? { ratingsError } : {}),
@@ -524,6 +594,61 @@ export function createApp(deps: AppDeps): Hono {
       const pub = toPublicError(err);
       return c.json({ error: pub.message }, pub.status as 503);
     }
+  });
+
+  app.get('/api/vibes/list', (c) =>
+    c.json({
+      vibes: VIBES.map((v) => ({
+        id: v.id,
+        label: vibeLabel(v.id),
+        definition: v.definition,
+        examples: [...v.examples],
+      })),
+    }),
+  );
+
+  app.get('/api/vibes', async (c) => {
+    const refsRaw = c.req.query('refs') ?? '';
+    const tokens = refsRaw.split(',').map((t) => t.trim()).filter(Boolean);
+    if (tokens.length === 0) {
+      return c.json({ error: 'refs must list at least one title like movie:1,tv:2.' }, 400);
+    }
+    if (tokens.length > 24) {
+      return c.json({ error: 'refs must contain at most 24 titles.' }, 400);
+    }
+    const parsedRefs: Array<{ type: 'movie' | 'tv'; id: number; ref: string }> = [];
+    for (const token of tokens) {
+      const parsed = parseTitleRef(token);
+      if (!parsed || !/^(movie|tv):\d+$/.test(token)) {
+        return c.json({ error: `Invalid ref "${token}". Use refs like movie:1 or tv:2.` }, 400);
+      }
+      parsedRefs.push({ ...parsed, ref: `${parsed.type}:${parsed.id}` });
+    }
+    const inputs: VibeTagInput[] = [];
+    const inputByRef = new Map<string, VibeTagInput>();
+    for (let i = 0; i < parsedRefs.length; i += 3) {
+      const chunk = await Promise.all(
+        parsedRefs.slice(i, i + 3).map((r) =>
+          detailsToVibeInput({ type: r.type, id: r.id } as TitleCard, c.req.raw.signal),
+        ),
+      );
+      for (const input of chunk) {
+        if (input) {
+          inputs.push(input);
+          inputByRef.set(vibeRefKey(input.type, input.id), input);
+        }
+      }
+    }
+    const tagged = await vibesService.tagBatch(inputs);
+    const vibes: Record<string, unknown> = {};
+    for (const r of parsedRefs) {
+      const tag = tagged.get(r.ref);
+      if (tag) vibes[r.ref] = tag;
+      else if (!inputByRef.has(r.ref)) {
+        // Details unavailable for this title: omit it rather than guessing.
+      }
+    }
+    return c.json({ vibes });
   });
 
   app.get('/api/person/:id', async (c) => {

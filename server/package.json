@@ -9,6 +9,7 @@
     "dev": "node --env-file-if-exists=../.env --watch src/index.ts",
     "start": "node --env-file-if-exists=../.env src/index.ts",
     "check:ai": "node --env-file-if-exists=../.env scripts/check-ai.ts",
+    "check:vibes": "node --env-file-if-exists=../.env scripts/check-vibes.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test 'test/**/*.test.ts'"
   },

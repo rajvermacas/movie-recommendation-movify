@@ -64,6 +64,7 @@ export type TitleDetails = TitleCard & {
   runtimeMinutes: number | null;
   seasons: number | null;
   genres: string[];
+  keywords: string[];
   cast: CastMember[];
   directors: CrewMember[];
   watchProvidersIN: WatchProvidersIN;
@@ -99,6 +100,14 @@ const searchResponseSchema = z.object({
   results: z.array(rawSearchItemSchema).default([]),
 });
 
+const keywordSearchResponseSchema = z.object({
+  results: z
+    .array(z.object({ id: z.number().int().positive(), name: z.string() }))
+    .default([]),
+});
+
+export type TmdbKeyword = { id: number; name: string };
+
 const providerItemSchema = z.object({
   provider_name: z.string(),
 });
@@ -130,6 +139,13 @@ const rawDetailsSchema = z.object({
     )
     .default([]),
   genres: z.array(z.object({ id: z.number().int(), name: z.string() })).default([]),
+  // Movie details: {keywords:[{name}]}; TV details: {results:[{name}]}
+  keywords: z
+    .object({
+      keywords: z.array(z.object({ name: z.string() })).optional(),
+      results: z.array(z.object({ name: z.string() })).optional(),
+    })
+    .optional(),
   credits: z
     .object({
       cast: z
@@ -262,6 +278,8 @@ export type DiscoverParams = {
   maxVotes?: number;
   withGenres?: string | number | readonly (string | number)[];
   withoutGenres?: string | number | readonly (string | number)[];
+  /** TMDB keyword ids, comma = AND / pipe = OR (same semantics as genres). */
+  withKeywords?: string;
   originalLanguage?: string;
   yearFrom?: number;
   yearTo?: number;
@@ -387,7 +405,8 @@ function escapeRegExp(text: string): string {
 }
 
 /**
- * Normalise a genre argument (ids and/or names, comma = OR, pipe = AND) to a
+ * Normalise a genre argument (ids and/or names; TMDB separator semantics are
+ * comma = AND, pipe = OR) to a
  * TMDB genre-id string valid for `type`. Throws InvalidTmdbParamsError with a
  * precise message instead of letting a bad value reach TMDB. For exclusions
  * (`strict: false`) numeric ids for the other media type are passed through,
@@ -401,7 +420,9 @@ export function normalizeTmdbGenres(
   if (value === undefined) return undefined;
   const raw = Array.isArray(value) ? value.join(',') : String(value);
   if (!raw.trim()) return undefined;
-  const useAnd = raw.includes('|');
+  // TMDB discover: comma-separated genres must ALL be present (AND),
+  // pipe-separated means ANY (OR). Preserve whichever the caller used.
+  const separator = raw.includes('|') ? '|' : ',';
   const negative = /-\d+/.exec(raw);
   if (negative) {
     throw new InvalidTmdbParamsError(
@@ -481,7 +502,7 @@ export function normalizeTmdbGenres(
   }
 
   const deduped = [...new Set(ids)];
-  return deduped.length > 0 ? deduped.join(useAnd ? '|' : ',') : undefined;
+  return deduped.length > 0 ? deduped.join(separator) : undefined;
 }
 
 export function normalizeTmdbSortBy(sortBy: string | undefined, type: MediaType): string {
@@ -649,12 +670,32 @@ export function normalizeDiscoverParams(params: DiscoverParams): NormalizedDisco
     );
   }
 
+  let withKeywords: string | undefined;
+  if (params.withKeywords !== undefined && String(params.withKeywords).trim() !== '') {
+    const rawKeywords = String(params.withKeywords);
+    if (/-\d+/.test(rawKeywords)) {
+      throw new InvalidTmdbParamsError(
+        `Invalid withKeywords "${rawKeywords.trim()}": keyword ids must be positive integers.`,
+        'withKeywords',
+      );
+    }
+    const ids = [...new Set((rawKeywords.match(/\d+/g) ?? []).map(Number))];
+    if (ids.length === 0 || !/^[\d|,\s]+$/.test(rawKeywords) || ids.some((n) => n <= 0)) {
+      throw new InvalidTmdbParamsError(
+        `Invalid withKeywords "${rawKeywords.trim()}": use TMDB keyword ids separated by "," (AND) or "|" (OR).`,
+        'withKeywords',
+      );
+    }
+    withKeywords = ids.join(rawKeywords.includes('|') ? '|' : ',');
+  }
+
   return {
     ...params,
     type,
     sortBy: normalizeTmdbSortBy(params.sortBy, type),
     withGenres: normalizeTmdbGenres(params.withGenres, type, 'withGenres'),
     withoutGenres: normalizeTmdbGenres(params.withoutGenres, type, 'withoutGenres'),
+    withKeywords,
     originalLanguage: normalizeTmdbLanguage(params.originalLanguage),
     limit: params.limit === undefined ? undefined : Math.min(20, Math.max(1, Math.trunc(params.limit))),
     dateParamFrom,
@@ -735,6 +776,21 @@ export function createTmdbClient(options: TmdbClientOptions) {
       .slice(0, opts?.limit ?? 10);
   }
 
+  async function searchKeywords(
+    query: string,
+    signal?: AbortSignal,
+  ): Promise<TmdbKeyword[]> {
+    const clean = String(query ?? '').trim().slice(0, 100);
+    if (!clean) return [];
+    const data = await request(
+      '/search/keyword',
+      { query: clean, include_adult: 'false', page: 1 },
+      keywordSearchResponseSchema,
+      signal,
+    );
+    return data.results;
+  }
+
   async function getTitleDetails(
     type: MediaType,
     id: number,
@@ -745,7 +801,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
     }
     const raw = await request(
       `/${type}/${id}`,
-      { append_to_response: 'credits,watch/providers,external_ids', language: 'en-US' },
+      { append_to_response: 'credits,watch/providers,external_ids,keywords', language: 'en-US' },
       rawDetailsSchema,
       signal,
     );
@@ -802,6 +858,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
       language: raw.original_language ?? null,
       genreIds: raw.genres.map((g) => g.id),
       genres: raw.genres.map((g) => g.name),
+      keywords: (raw.keywords?.keywords ?? raw.keywords?.results ?? []).map((k) => k.name),
       imdbId: raw.imdb_id ?? raw.external_ids?.imdb_id ?? null,
       runtimeMinutes: raw.runtime ?? raw.episode_run_time?.[0] ?? null,
       seasons: raw.number_of_seasons ?? null,
@@ -929,6 +986,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
         'vote_count.lte': normalized.maxVotes,
         with_genres: normalized.withGenres,
         without_genres: normalized.withoutGenres,
+        with_keywords: normalized.withKeywords,
         with_original_language: normalized.originalLanguage,
         [`${dateField}.gte`]: normalized.dateParamFrom,
         [`${dateField}.lte`]: normalized.dateParamTo,
@@ -948,6 +1006,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
   return {
     isConfigured: () => Boolean(options.apiToken),
     searchTitles,
+    searchKeywords,
     getTitleDetails,
     verifyTitleById,
     getPersonFilmography,

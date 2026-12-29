@@ -1,6 +1,8 @@
 import { UpstreamError } from './http.ts';
 import type { TasteEntry } from './memory.ts';
-import type { DiscoverParams, MediaType, TitleCard } from './tools/tmdb.ts';
+import type { DiscoverParams, MediaType, TitleCard, TmdbKeyword } from './tools/tmdb.ts';
+import { VIBE_GENRE_FALLBACK, VIBE_KEYWORD_TERMS } from './vibes.ts';
+import type { VibeId, VibeTagger } from './vibes.ts';
 
 export type Mood = 'daylight' | 'dark' | 'wild' | 'dreamy' | 'mind' | 'warm';
 
@@ -34,6 +36,105 @@ export function moodFor(genreIds: readonly number[], _rating?: number | null): M
   if (has(35, 10751, 10749)) return 'warm';
   return 'daylight';
 }
+
+export const MOODS: readonly Mood[] = ['daylight', 'dark', 'wild', 'dreamy', 'mind', 'warm'];
+
+/** Canonical display names for every TMDB genre id (film and TV lists combined). */
+export const GENRE_NAME_BY_ID: Record<number, string> = {
+  28: 'Action',
+  12: 'Adventure',
+  10759: 'Action & Adventure',
+  16: 'Animation',
+  35: 'Comedy',
+  80: 'Crime',
+  99: 'Documentary',
+  18: 'Drama',
+  10751: 'Family',
+  14: 'Fantasy',
+  36: 'History',
+  27: 'Horror',
+  10402: 'Music',
+  9648: 'Mystery',
+  10749: 'Romance',
+  878: 'Science Fiction',
+  10765: 'Sci-Fi & Fantasy',
+  10770: 'TV Movie',
+  53: 'Thriller',
+  10752: 'War',
+  10768: 'War & Politics',
+  37: 'Western',
+  10762: 'Kids',
+  10763: 'News',
+  10764: 'Reality',
+  10766: 'Soap',
+  10767: 'Talk',
+};
+
+/**
+ * Genre ids to discover/check for one media type, mapping between the film
+ * and TV genre lists. Returns null when the other type has no equivalent
+ * (e.g. Horror/Thriller/Romance/Music/History are film-only genres), in
+ * which case that type is simply not discovered for the category — titles
+ * are never guessed with a wrong genre.
+ */
+export function genreIdsForType(genreId: number, type: MediaType): number[] | null {
+  const sameBoth = [16, 35, 80, 99, 18, 10751, 9648, 37];
+  if (sameBoth.includes(genreId)) return [genreId];
+  switch (genreId) {
+    case 28:
+      return type === 'movie' ? [28] : [10759];
+    case 12:
+      return type === 'movie' ? [12] : [10759];
+    case 10759:
+      return type === 'movie' ? [28] : [10759];
+    case 14:
+      return type === 'movie' ? [14] : [10765];
+    case 878:
+      return type === 'movie' ? [878] : [10765];
+    case 10765:
+      return type === 'movie' ? [878, 14] : [10765];
+    case 10752:
+      return type === 'movie' ? [10752] : [10768];
+    case 10768:
+      return type === 'movie' ? [10752] : [10768];
+    case 10762:
+      return type === 'movie' ? [10751] : [10762];
+    case 27:
+    case 53:
+    case 10402:
+    case 36:
+    case 10749:
+    case 10770:
+      return type === 'movie' ? [genreId] : null;
+    case 10763:
+    case 10764:
+    case 10766:
+    case 10767:
+      return type === 'tv' ? [genreId] : null;
+    default:
+      return null;
+  }
+}
+
+export function isKnownGenreId(genreId: number): boolean {
+  return GENRE_NAME_BY_ID[genreId] !== undefined;
+}
+
+/**
+ * TMDB `with_genres` values (pipe = OR, comma = AND — this is TMDB's real
+ * separator semantics; getting it backwards returns almost nothing) that
+ * lead to each mood, per media type. This is THE mapping from moods to
+ * discover mixes — when moods become ~24 named moods, update this table
+ * (and moodFor) here. Candidates are always re-checked with moodFor().
+ */
+export const MOOD_GENRE_MIXES: Record<Mood, { movie: readonly string[]; tv: readonly string[] }> = {
+  mind: { movie: ['878,9648', '878,53'], tv: ['10765,9648'] },
+  dark: { movie: ['27|80|53|10752'], tv: ['80|10768'] },
+  wild: { movie: ['28|12'], tv: ['10759'] },
+  dreamy: { movie: ['16|14'], tv: ['16|10765'] },
+  warm: { movie: ['35|10751|10749'], tv: ['35|10751'] },
+  daylight: { movie: ['18|37|36'], tv: ['18|37'] },
+};
 
 /**
  * Vault "ignored" crime level from votes: fewer votes = higher (more ignored).
@@ -468,84 +569,130 @@ type Bucket = {
   items: TitleCard[];
 };
 
+export type HomeCategoryFilter = {
+  genreId: number | null;
+  mood: Mood | null;
+  vibe?: VibeId | null;
+};
+
 function fetchSpecs(
   now: Date,
   allowKidsAnimation = false,
-  opts?: { page?: number; section?: 'galaxy' | 'vault' },
+  opts?: { page?: number; section?: 'galaxy' | 'vault'; category?: HomeCategoryFilter; vibeKeywords?: string },
 ): FetchSpec[] {
   const cutoffYear = Number(now.toISOString().slice(0, 4)) - 2;
   const page = opts?.page ?? 1;
-  // Kids (10762) stays excluded upstream unless the taste vault likes animation for kids.
-  const excludedGenresParam = allowKidsAnimation
-    ? EXCLUDED_GENRE_IDS.filter((id) => id !== 10762).join(',')
-    : EXCLUDED_GENRES_PARAM;
+  const category = opts?.category;
   const specs: FetchSpec[] = [];
   for (const language of LANGUAGES) {
     for (const type of ['movie', 'tv'] as const) {
       const groupKey = `${language}:${type}`;
-      // Galaxy merges two discover flavours per bucket: acclaimed (top-rated)
-      // and beloved (popular), both behind solid per-language vote floors.
-      if (opts?.section !== 'vault') specs.push(
-        {
-          key: `galaxy-acclaimed:${groupKey}`,
+      // Which with_genres value(s) to discover for this type?
+      // - Explicit genre: the mapped ids for this type, or skip the type
+      //   entirely when it has no equivalent (never guess wrong genres).
+      // - Mood only: the genre mixes that lead to that mood.
+      // - Neither: no genre filter (the plain home feed).
+      let mixes: { withGenres?: string; withKeywords?: string }[];
+      if (category?.genreId != null) {
+        const ids = genreIdsForType(category.genreId, type);
+        if (!ids) continue;
+        mixes = [{ withGenres: ids.join('|') }]; // pipe = OR on TMDB
+      } else if (category?.mood) {
+        mixes = MOOD_GENRE_MIXES[category.mood][type].map((withGenres) => ({ withGenres }));
+      } else if (category?.vibe) {
+        mixes = [];
+        if (opts?.vibeKeywords) mixes.push({ withKeywords: opts.vibeKeywords });
+        const genreFallback = VIBE_GENRE_FALLBACK[category.vibe]?.[type];
+        if (genreFallback) mixes.push({ withGenres: genreFallback });
+        if (mixes.length === 0) mixes = [{}];
+      } else {
+        mixes = [{}];
+      }
+      const genreTargets = category?.genreId != null ? genreIdsForType(category.genreId, type) : null;
+      // Kids (10762) stays excluded upstream unless allowed (galaxy only);
+      // an explicitly chosen genre is never excluded upstream.
+      const excludedFor = (section: 'galaxy' | 'vault') =>
+        EXCLUDED_GENRE_IDS.filter(
+          (g) =>
+            !(section === 'galaxy' && allowKidsAnimation && g === 10762) &&
+            !(genreTargets?.includes(g) ?? false),
+        ).join('|'); // pipe = OR: exclude titles with ANY of these genres
+      mixes.forEach((mix, mixIndex) => {
+        const { withGenres, withKeywords } = mix;
+        const mixSuffix = mixes.length > 1 ? `:m${mixIndex}` : '';
+        // Galaxy merges two discover flavours per bucket: acclaimed (top-rated)
+        // and beloved (popular), both behind solid per-language vote floors.
+        // Mood mixes use one flavour per mix to bound the fan-out.
+        if (opts?.section !== 'vault') {
+          specs.push({
+            key: `galaxy-acclaimed:${groupKey}${mixSuffix}`,
+            groupKey,
+            language,
+            type,
+            section: 'galaxy',
+            params: {
+              type,
+              originalLanguage: language,
+              minRating: 7.5,
+              minVotes: galaxyMinVotes(language),
+              withGenres,
+              withKeywords,
+              withoutGenres: excludedFor('galaxy'),
+              page,
+              sortBy: 'vote_average.desc',
+              limit: 8,
+              cacheVersion: HOME_CACHE_VERSION,
+            },
+          });
+          if ((!category?.mood || category.genreId != null) && !category?.vibe) {
+            specs.push({
+              key: `galaxy-popular:${groupKey}${mixSuffix}`,
+              groupKey,
+              language,
+              type,
+              section: 'galaxy',
+              params: {
+                type,
+                originalLanguage: language,
+                minRating: 7.0,
+                minVotes: galaxyMinVotes(language),
+                withGenres,
+                withoutGenres: excludedFor('galaxy'),
+                page,
+                sortBy: 'popularity.desc',
+                limit: 8,
+                cacheVersion: HOME_CACHE_VERSION,
+              },
+            });
+          }
+        }
+        const range = vaultVoteRange(language);
+        if (opts?.section !== 'galaxy') specs.push({
+          key: `vault:${groupKey}${mixSuffix}`,
           groupKey,
           language,
           type,
-          section: 'galaxy',
+          section: 'vault',
           params: {
             type,
             originalLanguage: language,
-            minRating: 7.5,
-            minVotes: galaxyMinVotes(language),
-            withoutGenres: excludedGenresParam,
+            minRating: 7.2,
+            minVotes: range.min,
+            maxVotes: range.max,
+            withGenres,
+            withKeywords,
+            // The vault never shows children's titles, whatever the taste;
+            // an explicitly chosen genre is still never excluded upstream.
+            withoutGenres: excludedFor('vault'),
+            // Released at least 2 years ago (primary_release_date.lte for
+            // movies, first_air_date.lte for series, via yearTo).
+            yearTo: cutoffYear,
             page,
             sortBy: 'vote_average.desc',
             limit: 8,
             cacheVersion: HOME_CACHE_VERSION,
           },
-        },
-        {
-          key: `galaxy-popular:${groupKey}`,
-          groupKey,
-          language,
-          type,
-          section: 'galaxy',
-          params: {
-            type,
-            originalLanguage: language,
-            minRating: 7.0,
-            minVotes: galaxyMinVotes(language),
-            withoutGenres: excludedGenresParam,
-            page,
-            sortBy: 'popularity.desc',
-            limit: 8,
-            cacheVersion: HOME_CACHE_VERSION,
-          },
-        },
-      );
-      const range = vaultVoteRange(language);
-      if (opts?.section !== 'galaxy') specs.push({
-        key: `vault:${groupKey}`,
-        groupKey,
-        language,
-        type,
-        section: 'vault',
-        params: {
-          type,
-          originalLanguage: language,
-          minRating: 7.2,
-          minVotes: range.min,
-          maxVotes: range.max,
-          // The vault never shows children's titles, whatever the taste.
-          withoutGenres: EXCLUDED_GENRES_PARAM,
-          // Released at least 2 years ago (primary_release_date.lte for
-          // movies, first_air_date.lte for series, via yearTo).
-          yearTo: cutoffYear,
-          page,
-          sortBy: 'vote_average.desc',
-          limit: 8,
-          cacheVersion: HOME_CACHE_VERSION,
-        },
+        });
       });
     }
   }
@@ -561,14 +708,26 @@ export type BuildHomeInput = {
   getTitleDetails?: TitleDetailsResolver;
   /** Alias for getTitleDetails. */
   titleDetails?: TitleDetailsResolver;
+  /** TMDB keyword search, used to resolve vibe keyword terms to ids. */
+  searchKeywords?: (query: string, signal?: AbortSignal) => Promise<readonly TmdbKeyword[]>;
+  /** AI/fallback vibe tagger; confirms candidates for ?vibe= fresh rounds. */
+  tagVibes?: VibeTagger;
   signal?: AbortSignal;
   now?: Date;
+};
+
+export type FreshCategoryOutput = {
+  genre: { id: number; name: string } | null;
+  mood: string | null;
+  vibe: string | null;
 };
 
 export type FreshHomeFeed = {
   titles: HomeTitle[];
   personalised: boolean;
   recycled: boolean;
+  category: FreshCategoryOutput;
+  relaxed: boolean;
 };
 
 export type BuildFreshHomeInput = BuildHomeInput & {
@@ -576,13 +735,28 @@ export type BuildFreshHomeInput = BuildHomeInput & {
   round: number;
   /** Refs already shown this session, oldest first. */
   excludeRefs: readonly string[];
+  /** Optional explicit category: a TMDB genre id and/or a mood name and/or a vibe id. */
+  category?: { genreId?: number | null; mood?: Mood | null; vibe?: VibeId | null };
 };
+
+export function categoryOutput(category: HomeCategoryFilter | undefined): FreshCategoryOutput {
+  if (!category) return { genre: null, mood: null, vibe: null };
+  return {
+    genre:
+      category.genreId != null
+        ? { id: category.genreId, name: GENRE_NAME_BY_ID[category.genreId] ?? String(category.genreId) }
+        : null,
+    mood: category.mood ?? null,
+    vibe: category.vibe ?? null,
+  };
+}
 
 type InternalMode = {
   view?: 'galaxy' | 'vault';
   page?: number;
   seedKey?: string;
   shownRefs?: readonly string[];
+  category?: HomeCategoryFilter;
 };
 
 async function buildHomeFeedInternal(
@@ -622,7 +796,7 @@ async function buildHomeFeedInternal(
     }
   }
 
-  type SelectOpts = { seedKey?: string; recycleRefs?: readonly string[] };
+  type SelectOpts = { seedKey?: string; recycleRefs?: readonly string[]; category?: HomeCategoryFilter };
   const select = (
     section: 'galaxy' | 'vault',
     buckets: Bucket[],
@@ -631,26 +805,60 @@ async function buildHomeFeedInternal(
     selectOpts?: SelectOpts,
   ) => {
     const seedBase = selectOpts?.seedKey ? `${dayKey}:${selectOpts.seedKey}` : dayKey;
+    const category = selectOpts?.category;
+    const categoryChosen = category != null && (category.genreId != null || category.mood != null);
+    const explicitKidsGenre =
+      category?.genreId != null && [10751, 16, 10762].includes(category.genreId);
     const eligible = (bucket: Bucket, card: TitleCard) => {
       if (!card.posterUrl) return false;
       const ref = `${card.type}:${card.id}`;
       if (titleExclusionRefs.has(ref) || taken.has(ref)) return false;
       const name = normalizeExclusionName(card.title);
       if (titleExclusionNames.has(name)) return false;
+      const explicitGenreIds =
+        category?.genreId != null ? genreIdsForType(category.genreId, card.type) : null;
+      if (category?.genreId != null) {
+        // The chosen genre must really be among the title's genres.
+        if (!explicitGenreIds || !card.genreIds.some((g) => explicitGenreIds.includes(g))) return false;
+      }
+      if (category?.mood && moodFor(card.genreIds) !== category.mood) return false;
       if (card.genreIds.some((g) => EXCLUDED_GENRE_ID_SET.has(g))) {
-        // Animated kids titles are allowed in the galaxy only when the taste
-        // likes animation for kids. The vault never shows children's titles.
-        const onlyKidsExcluded = card.genreIds
-          .filter((g) => EXCLUDED_GENRE_ID_SET.has(g))
-          .every((g) => g === 10762);
-        if (!(section === 'galaxy' && prefs.likesKidsAnimation && onlyKidsExcluded && card.genreIds.includes(16))) return false;
+        // An explicitly chosen genre wins over the usual excluded-genre
+        // block for that genre. Animated kids titles are allowed in the
+        // galaxy only when the taste likes animation for kids (or the user
+        // explicitly chose Family/Animation/Kids). Vault: never children.
+        const excludedPresent = card.genreIds.filter((g) => EXCLUDED_GENRE_ID_SET.has(g));
+        const explicitCovers = excludedPresent.every((g) => explicitGenreIds?.includes(g) ?? false);
+        const onlyKidsExcluded = excludedPresent.every((g) => g === 10762);
+        const kidsAllowedByTaste =
+          prefs.likesKidsAnimation && onlyKidsExcluded && card.genreIds.includes(16);
+        if (
+          !(
+            explicitCovers ||
+            (section === 'galaxy' &&
+              ((categoryChosen ? explicitKidsGenre : kidsAllowedByTaste) &&
+                onlyKidsExcluded &&
+                card.genreIds.includes(16)))
+          )
+        )
+          return false;
       }
       if (section === 'vault' && isChildrensAnimatedTitle(card)) return false;
-      if (isChildrensAnimatedTitle(card) && !prefs.likesKidsAnimation) {
-        const franchise = matchedChildrensFranchise(card.title);
-        if (!franchise || !prefs.likedChildrensFranchises.has(franchise)) return false;
+      if (isChildrensAnimatedTitle(card)) {
+        if (categoryChosen) {
+          if (!(section === 'galaxy' && explicitKidsGenre)) return false;
+        } else if (!prefs.likesKidsAnimation) {
+          const franchise = matchedChildrensFranchise(card.title);
+          if (!franchise || !prefs.likedChildrensFranchises.has(franchise)) return false;
+        }
       }
-      if (card.genreIds.some((g) => prefs.avoidedGenreIds.has(g))) return false;
+      // An avoided genre is allowed when the user explicitly chose it.
+      if (
+        card.genreIds.some(
+          (g) => prefs.avoidedGenreIds.has(g) && !(explicitGenreIds?.includes(g) ?? false),
+        )
+      )
+        return false;
       if (card.rating === null) return false;
       if (section === 'galaxy') {
         return card.rating >= 7.0 && card.votes >= galaxyMinVotes(bucket.language);
@@ -849,7 +1057,8 @@ async function buildHomeFeedInternal(
       if (section === 'galaxy' && pass.balance !== 'none') {
         const moodCap = pass.balance === 'target' ? moodCapTarget : moodCapLimit;
         const languageCap = pass.balance === 'target' ? languageCapTarget : languageCapLimit;
-        if ((moodCounts.get(mood) ?? 0) >= moodCap) return false;
+        // A chosen category wins over the 40% mood cap.
+        if (!categoryChosen && (moodCounts.get(mood) ?? 0) >= moodCap) return false;
         if ((languageCounts.get(languageKey) ?? 0) >= languageCap) return false;
         if (pass.enforceReserve && isMatch && matchedCount >= matchedCap) return false;
       }
@@ -895,7 +1104,33 @@ async function buildHomeFeedInternal(
 
   // The TMDB client caches every discover URL for 6 hours; here we fan out in
   // parallel with a small concurrency limit and keep whatever succeeds.
-  const specs = fetchSpecs(now, prefs.likesKidsAnimation, { page: mode.page ?? 1, section: mode.view });
+  const explicitKidsGenre =
+    mode.view === 'galaxy' &&
+    mode.category?.genreId != null &&
+    [10751, 16, 10762].includes(mode.category.genreId);
+  // Resolve vibe keyword terms to TMDB keyword ids (exact name matches only).
+  let vibeKeywords: string | undefined;
+  if (mode.category?.vibe && input.searchKeywords) {
+    const terms = VIBE_KEYWORD_TERMS[mode.category.vibe] ?? [];
+    const fold = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+    const settledTerms = await mapWithConcurrency(terms, 3, (term) =>
+      input.searchKeywords!(term, input.signal),
+    );
+    const ids: number[] = [];
+    terms.forEach((term, i) => {
+      const result = settledTerms[i];
+      if (result?.status !== 'fulfilled') return;
+      const hit = result.value.find((k) => fold(k.name) === fold(term));
+      if (hit && !ids.includes(hit.id)) ids.push(hit.id);
+    });
+    if (ids.length > 0) vibeKeywords = ids.join('|');
+  }
+  const specs = fetchSpecs(now, prefs.likesKidsAnimation || explicitKidsGenre, {
+    page: mode.page ?? 1,
+    section: mode.view,
+    category: mode.category,
+    vibeKeywords,
+  });
   const settled = await mapWithConcurrency(specs, 5, (spec) => input.discover(spec.params, input.signal));
   const fulfilled = settled.filter((r): r is PromiseFulfilledResult<TitleCard[]> => r.status === 'fulfilled');
   if (fulfilled.length === 0) {
@@ -922,32 +1157,101 @@ async function buildHomeFeedInternal(
   });
   const buckets: Bucket[] = [...bucketMap.values()];
 
+  // Vibe rounds: candidates (discovered by keyword/genre) must be CONFIRMED
+  // by tags — lead vibe, or a supporting vibe with strength >= 0.5.
+  if (mode.view && mode.category?.vibe && input.tagVibes) {
+    const vibe = mode.category.vibe;
+    const sectionBuckets = buckets.filter((b) => b.section === mode.view);
+    const candidates: TitleCard[] = [];
+    const candidateRefs = new Set<string>();
+    const pointers = new Map<Bucket, number>(sectionBuckets.map((b) => [b, 0]));
+    let progressed = true;
+    while (progressed && candidates.length < 80) {
+      progressed = false;
+      for (const bucket of sectionBuckets) {
+        const idx = pointers.get(bucket) ?? 0;
+        if (idx >= bucket.items.length) continue;
+        pointers.set(bucket, idx + 1);
+        progressed = true;
+        const card = bucket.items[idx]!;
+        const ref = `${card.type}:${card.id}`;
+        if (!candidateRefs.has(ref)) {
+          candidateRefs.add(ref);
+          candidates.push(card);
+          if (candidates.length >= 80) break;
+        }
+      }
+    }
+    try {
+      const tags = await input.tagVibes(candidates, input.signal);
+      const confirmed = (card: TitleCard) => {
+        const tag = tags.get(`${card.type}:${card.id}`);
+        return (
+          tag != null &&
+          (tag.lead === vibe || tag.supporting.some((s) => s.id === vibe && s.strength >= 0.5))
+        );
+      };
+      for (const bucket of buckets) {
+        if (bucket.section === mode.view) bucket.items = bucket.items.filter(confirmed);
+      }
+    } catch {
+      // Tagger failure: keep the keyword/genre-discovered candidates.
+    }
+  }
+
   if (mode.view) {
     const limit = mode.view === 'galaxy' ? 24 : 14;
     const shownRefs = mode.shownRefs ?? [];
-    const primary = select(mode.view, buckets, new Set(shownRefs), limit, { seedKey: mode.seedKey });
-    if (primary.picked.length >= limit || shownRefs.length === 0) {
+    const category = mode.category;
+    const categoryOut = categoryOutput(category);
+    const primary = select(mode.view, buckets, new Set(shownRefs), limit, {
+      seedKey: mode.seedKey,
+      category,
+    });
+    let titles = primary.picked;
+    let personalised = primary.matchedPreference;
+    let relaxed = false;
+
+    // Both genre+mood: if fewer than 8 titles match both, fill with genre
+    // matches (mood relaxed) behind the exact matches.
+    if (category?.genreId != null && category.mood && titles.length < 8) {
+      relaxed = true;
+      const taken = new Set<string>(shownRefs);
+      for (const t of titles) taken.add(`${t.type}:${t.id}`);
+      const fill = select(mode.view, buckets, taken, limit, {
+        seedKey: `${mode.seedKey}:genre-fill`,
+        category: { genreId: category.genreId, mood: null },
+      });
+      titles = [...titles, ...fill.picked].slice(0, limit);
+      personalised = personalised || fill.matchedPreference;
+    }
+
+    if (titles.length >= limit || shownRefs.length === 0) {
       return {
         galaxy: [],
         vault: [],
-        personalised: primary.matchedPreference,
-        fresh: { titles: primary.picked, personalised: primary.matchedPreference, recycled: false },
+        personalised,
+        fresh: { titles, personalised, recycled: false, category: categoryOut, relaxed },
       };
     }
     // Pool ran dry: allow shown refs again, oldest first (after all unshown).
     const combined = select(mode.view, buckets, new Set(), limit, {
       seedKey: mode.seedKey,
       recycleRefs: shownRefs,
+      category: relaxed ? { genreId: category!.genreId, mood: null } : category,
     });
     const shownSet = new Set(shownRefs);
+    const combinedTitles = combined.picked;
     return {
       galaxy: [],
       vault: [],
       personalised: combined.matchedPreference,
       fresh: {
-        titles: combined.picked,
+        titles: combinedTitles,
         personalised: combined.matchedPreference,
-        recycled: combined.picked.some((t) => shownSet.has(`${t.type}:${t.id}`)),
+        recycled: combinedTitles.some((t) => shownSet.has(`${t.type}:${t.id}`)),
+        category: categoryOut,
+        relaxed,
       },
     };
   }
@@ -975,11 +1279,26 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
 export async function buildFreshHomeFeed(input: BuildFreshHomeInput): Promise<FreshHomeFeed> {
   const round = Math.min(500, Math.max(1, Math.trunc(input.round)));
   const shownRefs = [...new Set(input.excludeRefs)];
+  const category: HomeCategoryFilter = {
+    genreId: input.category?.genreId ?? null,
+    mood: input.category?.mood ?? null,
+    vibe: input.category?.vibe ?? null,
+  };
+  const hasCategory = category.genreId != null || category.mood != null || category.vibe != null;
   const result = await buildHomeFeedInternal(input, {
     view: input.view,
     page: round,
     seedKey: `fresh:${input.view}:r${round}`,
     shownRefs,
+    category: hasCategory ? category : undefined,
   });
-  return result.fresh ?? { titles: [], personalised: false, recycled: false };
+  return (
+    result.fresh ?? {
+      titles: [],
+      personalised: false,
+      recycled: false,
+      category: categoryOutput(hasCategory ? category : undefined),
+      relaxed: false,
+    }
+  );
 }
