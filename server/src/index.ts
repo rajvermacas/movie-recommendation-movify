@@ -17,6 +17,7 @@ import { createWebClient } from './tools/web.ts';
 import { runAgent, uiStateSchema } from './agent.ts';
 import type { AgentEvent } from './agent.ts';
 import { UpstreamError } from './http.ts';
+import { buildHomeFeed, moodFor } from './home.ts';
 
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_MESSAGE_LENGTH = 4000;
@@ -189,6 +190,27 @@ export function createApp(deps: AppDeps): Hono {
     return c.json(change, 201);
   });
 
+  app.get('/api/home', async (c) => {
+    try {
+      const excluded = memory.getExcludedSets();
+      const home = await buildHomeFeed({
+        discover: (params, signal) => tmdb.discoverTitles(params, signal),
+        entries: memory.list(),
+        excludedRefs: new Set([...excluded.seenRefs, ...excluded.notForMeRefs]),
+        excludedNames: new Set([...excluded.seenNames, ...excluded.notForMeNames]),
+        signal: c.req.raw.signal,
+      });
+      return c.json(home);
+    } catch (err) {
+      const pub = toPublicError(err);
+      const status = pub.status === 503 ? 503 : pub.status;
+      return c.json(
+        { error: status === 503 ? pub.message : 'Home feed is unavailable. Please try again shortly.' },
+        status as 503,
+      );
+    }
+  });
+
   app.get('/api/title/:type/:id', async (c) => {
     const type = c.req.param('type');
     if (type !== 'movie' && type !== 'tv') {
@@ -200,18 +222,26 @@ export function createApp(deps: AppDeps): Hono {
     }
     try {
       const details = await tmdb.getTitleDetails(type, id, c.req.raw.signal);
-      let externalRatings = null;
+      let ratingsResult = null;
+      let ratingsError: string | undefined;
       if (ratings.isConfigured()) {
         try {
-          externalRatings = await ratings.getRatings(
+          ratingsResult = await ratings.getRatings(
             { type, tmdbId: id, imdbId: details.imdbId ?? undefined },
             c.req.raw.signal,
           );
-        } catch {
-          externalRatings = null;
+        } catch (err) {
+          ratingsResult = null;
+          const raw = err instanceof Error ? err.message : 'Ratings lookup failed.';
+          ratingsError = redactSecrets(raw, secrets).slice(0, 240);
         }
       }
-      return c.json({ ...details, externalRatings });
+      return c.json({
+        ...details,
+        mood: moodFor(details.genreIds, details.rating),
+        ratings: ratingsResult,
+        ...(ratingsError ? { ratingsError } : {}),
+      });
     } catch (err) {
       const pub = toPublicError(err);
       return c.json({ error: pub.message }, pub.status as 503);

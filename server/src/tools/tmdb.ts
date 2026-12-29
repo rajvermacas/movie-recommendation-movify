@@ -261,9 +261,16 @@ export type DiscoverParams = {
   minVotes?: number;
   maxVotes?: number;
   withGenres?: string;
+  withoutGenres?: string;
   originalLanguage?: string;
   yearFrom?: number;
   yearTo?: number;
+  /** ISO YYYY-MM-DD lower bound for primary_release_date (movie) / first_air_date (tv); overrides yearFrom. */
+  dateFrom?: string;
+  /** ISO YYYY-MM-DD upper bound for primary_release_date (movie) / first_air_date (tv); overrides yearTo. */
+  dateTo?: string;
+  /** Cache-key namespace only (never sent upstream), e.g. to version home discover lists. */
+  cacheVersion?: string;
   sortBy?: 'vote_average.desc' | 'popularity.desc' | 'primary_release_date.desc' | 'first_air_date.desc';
   limit?: number;
 };
@@ -282,6 +289,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
     schema: z.ZodType<T>,
     signal?: AbortSignal,
     ttlMs: number = TTL_MS,
+    cacheKeyPrefix?: string,
   ): Promise<T> {
     const token = requireToken();
     const url = new URL(`${TMDB_BASE}${path}`);
@@ -291,7 +299,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
       }
     }
 
-    const cacheKey = `tmdb:${url.pathname}${url.search}`;
+    const cacheKey = `tmdb:${cacheKeyPrefix ? `${cacheKeyPrefix}:` : ''}${url.pathname}${url.search}`;
     const cached = cacheGet<T>(options.db, cacheKey);
     if (cached !== undefined) return cached;
 
@@ -517,6 +525,8 @@ export function createTmdbClient(options: TmdbClientOptions) {
 
   async function discoverTitles(params: DiscoverParams, signal?: AbortSignal): Promise<TitleCard[]> {
     const dateField = params.type === 'movie' ? 'primary_release_date' : 'first_air_date';
+    const dateFrom = params.dateFrom ?? (params.yearFrom ? `${params.yearFrom}-01-01` : undefined);
+    const dateTo = params.dateTo ?? (params.yearTo ? `${params.yearTo}-12-31` : undefined);
     const data = await request(
       `/discover/${params.type}`,
       {
@@ -528,12 +538,15 @@ export function createTmdbClient(options: TmdbClientOptions) {
         'vote_count.gte': params.minVotes ?? 50,
         'vote_count.lte': params.maxVotes,
         with_genres: params.withGenres,
+        without_genres: params.withoutGenres,
         with_original_language: params.originalLanguage,
-        [`${dateField}.gte`]: params.yearFrom ? `${params.yearFrom}-01-01` : undefined,
-        [`${dateField}.lte`]: params.yearTo ? `${params.yearTo}-12-31` : undefined,
+        [`${dateField}.gte`]: dateFrom,
+        [`${dateField}.lte`]: dateTo,
       },
       searchResponseSchema,
       signal,
+      TTL_MS,
+      params.cacheVersion,
     );
 
     return data.results

@@ -90,6 +90,8 @@ Run it in the background if your shell tool's own timeout is shorter than 15 min
 5. **Fix.** Judge which findings are real, send those to the worker that wrote the code (quick fixes always go to Muse Ember at extra high), then repeat the review and live test for what changed.
 6. **Report.** Tell the user what changed, what was tested, and what is still unresolved.
 
+**Always commit and push.** The user's standing instruction: keep committing and pushing changes to `main` as you go, without asking each time. Do it after each piece of work that builds and passes its tests; do not push half-edited files while a worker is still changing them. Check the diff for secrets first. Only the orchestrator commits, never a worker.
+
 You own the final result. Check worker claims against the diff or test output before relying on them. Do trivial edits yourself when delegating would cost more than doing them. If a worker fails or its model is unavailable, say so; do not silently swap models or skip the review or live test.
 
 ## Worker rules
