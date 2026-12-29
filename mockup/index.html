@@ -1,0 +1,1640 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>Movify — a taste galaxy</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&display=swap" rel="stylesheet">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+<style>
+  :root {
+    --sky1: #dff1ff; --sky2: #fbe3f1;
+    --blue: #5b8cff; --pink: #ff86b8; --yellow: #ffc94d;
+    --ink: #14213d;
+    --ink-muted: rgba(20, 33, 61, .78);
+    --ink-faint: rgba(20, 33, 61, .64);
+    --glass: rgba(255, 255, 255, .68);
+    --glass-strong: rgba(255, 255, 255, .82);
+    --line: rgba(255, 255, 255, .9);
+    --accent-deep: #2f4fd0;
+    --shadow: 0 14px 40px rgba(91, 140, 255, .16), 0 2px 10px rgba(20, 33, 61, .06);
+    --display: 'Fraunces', Georgia, serif;
+    --body: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; width: 100%; height: 100%; overflow: hidden;
+    background: linear-gradient(155deg, var(--sky1) 0%, #eef0ff 46%, var(--sky2) 100%);
+    color: var(--ink); font-family: var(--body); -webkit-font-smoothing: antialiased;
+  }
+  #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; z-index: 1; }
+  #stage.grabbing { cursor: grabbing; }
+  #stage.pointing { cursor: pointer; }
+  #ui { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+  .logo, .glass-btn, .prompt-pill, .reset-btn, .undo-btn, .sr-titles:focus-within { pointer-events: auto; }
+
+  .topbar {
+    position: absolute; top: 0; left: 0; right: 0;
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    padding: 24px 30px;
+  }
+  .logo {
+    display: inline-flex; align-items: baseline; gap: 3px;
+    border: 0; background: none; color: var(--ink);
+    font-family: var(--display); font-size: 34px; font-weight: 600;
+    letter-spacing: -.045em; line-height: 1; padding: 5px 4px; cursor: pointer;
+    text-shadow: 0 2px 16px rgba(255,255,255,.85);
+  }
+  .logo .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: linear-gradient(135deg, var(--blue), var(--pink));
+    box-shadow: 0 0 12px 2px rgba(91,140,255,.35);
+    display: inline-block; margin-left: 2px; transform: translateY(-2px);
+  }
+  .view-switch { display: flex; gap: 8px; }
+  .glass-btn {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: var(--glass);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    color: var(--ink); font-family: var(--body); font-size: 13px; font-weight: 500;
+    padding: 10px 17px; border-radius: 999px; cursor: pointer;
+    box-shadow: var(--shadow);
+    transition: background .2s, border-color .2s, transform .15s; white-space: nowrap;
+  }
+  .glass-btn:hover { background: var(--glass-strong); border-color: var(--blue); transform: translateY(-1px); }
+  .glass-btn[aria-pressed="true"] {
+    background: rgba(91, 140, 255, .22);
+    border-color: var(--blue);
+    color: var(--ink);
+    box-shadow: 0 6px 22px rgba(91,140,255,.22), inset 0 1px 0 rgba(255,255,255,.8);
+  }
+
+  .bottom-dock {
+    position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%);
+    width: min(92vw, 540px); display: flex; flex-direction: column; align-items: center; gap: 9px;
+    transition: opacity .25s;
+  }
+  .status {
+    display: none; align-items: center; gap: 10px; max-width: 100%;
+    padding: 7px 8px 7px 15px; border-radius: 999px;
+    background: var(--glass-strong); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    border: 1px solid var(--line); box-shadow: var(--shadow);
+    font-size: 12.5px; color: var(--ink-muted);
+  }
+  .status.show { display: flex; }
+  #statusText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  #statusText strong { color: var(--ink); font-weight: 600; }
+  .reset-btn {
+    flex: none; border: 1px solid rgba(91,140,255,.35); background: rgba(91,140,255,.14);
+    color: var(--ink); font: inherit; font-size: 12px; font-weight: 600;
+    padding: 5px 12px; border-radius: 999px; cursor: pointer;
+  }
+  .reset-btn:hover { background: rgba(91,140,255,.28); }
+
+  .prompt-pill {
+    display: flex; align-items: center; gap: 6px; width: 100%;
+    padding: 7px 7px 7px 22px; border-radius: 999px;
+    background: var(--glass-strong); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+    border: 1px solid var(--line); box-shadow: 0 18px 46px rgba(91,140,255,.18), inset 0 1px 0 rgba(255,255,255,.9);
+    transition: border-color .2s, box-shadow .2s;
+  }
+  .prompt-pill:focus-within { border-color: var(--blue); box-shadow: 0 18px 46px rgba(91,140,255,.26); }
+  #query {
+    flex: 1; min-width: 0; border: 0; outline: 0; background: none;
+    color: var(--ink); font-family: var(--body); font-size: 15px; line-height: 1.4; padding: 8px 0;
+  }
+  #query::placeholder { color: var(--ink-faint); }
+  .send-btn {
+    flex: none; width: 40px; height: 40px; border: 1px solid rgba(255,255,255,.9); border-radius: 50%;
+    display: grid; place-items: center; cursor: pointer; color: var(--ink);
+    background: var(--glass-strong);
+    box-shadow: 0 4px 14px rgba(91,140,255,.28); transition: transform .18s;
+  }
+  .send-btn:hover { transform: scale(1.06); }
+  .send-btn svg { width: 17px; height: 17px; }
+  .hint { font-size: 11.5px; color: var(--ink-muted); letter-spacing: .02em; text-align: center; }
+
+  .crime-badge {
+    position: fixed; left: 0; top: 0; display: none; align-items: center; gap: 5px;
+    padding: 4px 9px; border-radius: 999px; background: var(--glass-strong);
+    border: 1px solid var(--line); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    color: var(--ink); font-size: 10.5px; font-weight: 500; white-space: nowrap;
+    pointer-events: none; box-shadow: 0 6px 18px rgba(91,140,255,.16);
+  }
+  .crime-badge::before {
+    content: ''; width: 6px; height: 6px; border-radius: 50%;
+    background: var(--pink); box-shadow: 0 0 7px var(--pink);
+  }
+  .crime-badge em { color: var(--ink-faint); font-style: normal; }
+
+  .detail {
+    position: fixed; top: 20px; right: 20px; bottom: 20px;
+    width: min(390px, calc(100vw - 40px)); z-index: 40;
+    display: flex; flex-direction: column; gap: 15px;
+    padding: 26px 26px 22px; border-radius: 24px;
+    background: var(--glass-strong);
+    backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px);
+    border: 1px solid rgba(255,255,255,.95);
+    box-shadow: 0 28px 70px rgba(91,140,255,.2), 0 4px 16px rgba(20,33,61,.06);
+    overflow-y: auto;
+    transform: translateX(calc(100% + 40px)); opacity: 0; pointer-events: none;
+    transition: transform .45s cubic-bezier(.2,.8,.2,1), opacity .3s;
+  }
+  .detail.open { transform: none; opacity: 1; pointer-events: auto; }
+  .detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .close-btn {
+    flex: none; width: 34px; height: 34px; border-radius: 50%;
+    border: 1px solid rgba(91,140,255,.28); background: var(--glass-strong);
+    color: var(--ink); font-size: 20px; line-height: 1; display: grid; place-items: center; cursor: pointer;
+  }
+  .close-btn:hover { border-color: var(--blue); }
+  .eyebrow { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent-deep); font-weight: 600; margin-bottom: 8px; }
+  .detail h2 { font-family: var(--display); font-size: clamp(28px,3vw,36px); font-weight: 600; letter-spacing: -.035em; line-height: 1.08; margin: 0 0 8px; }
+  .meta { font-size: 13px; color: var(--ink-muted); }
+  .section-label { font-size: 10.5px; letter-spacing: .13em; text-transform: uppercase; color: var(--ink-faint); font-weight: 600; margin-bottom: 8px; }
+  .why-line { font-size: 14.5px; line-height: 1.55; color: var(--ink); margin: 0; }
+  .ratings { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }
+  .rating {
+    border: 1px solid rgba(91,140,255,.18); background: var(--glass-strong);
+    border-radius: 12px; padding: 10px 12px 9px;
+  }
+  .rating-row { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+  .rating span { font-size: 11.5px; color: var(--ink-muted); font-weight: 500; }
+  .rating strong { font-family: var(--display); font-size: 16px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+  .rating small { display: block; font-size: 10px; color: var(--ink-faint); margin-top: 1px; }
+  .bar { height: 3px; border-radius: 99px; background: rgba(20,33,61,.1); margin-top: 8px; overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--blue), var(--pink)); }
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; }
+  .chip {
+    font-size: 12px; padding: 6px 12px; border-radius: 999px; font-weight: 500;
+    border: 1px solid rgba(91,140,255,.32); background: var(--glass-strong); color: var(--ink);
+  }
+  .mood-chip { color: var(--accent-deep); border-color: var(--accent-deep); font-weight: 600; }
+  .quote {
+    margin: 0; padding-left: 13px; border-left: 2px solid var(--pink);
+    font-family: var(--display); font-style: italic; font-size: 15px; line-height: 1.5; color: var(--ink);
+  }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 6px; }
+  .action-btn {
+    flex: 1 1 auto; border: 1px solid rgba(91,140,255,.3); background: var(--glass-strong);
+    color: var(--ink); font: inherit; font-size: 12.5px; font-weight: 600;
+    padding: 11px 12px; border-radius: 999px; cursor: pointer;
+    transition: background .2s, border-color .2s, transform .15s;
+  }
+  .action-btn:hover { background: #fff; transform: translateY(-1px); }
+  .action-btn[data-kind="love"] { background: rgba(255,134,184,.22); border-color: var(--pink); }
+  .action-btn[aria-pressed="true"] { background: rgba(91,140,255,.26); border-color: var(--blue); }
+
+  .corner-notes {
+    position: fixed; left: 24px; bottom: 18px; z-index: 60;
+    display: flex; flex-direction: column; align-items: flex-start; gap: 8px; pointer-events: none;
+  }
+  .disclaimer { font-size: 11.5px; color: var(--ink-muted); letter-spacing: .01em; }
+  .undo-btn {
+    display: none; pointer-events: auto;
+    border: 1px solid rgba(91,140,255,.35); background: var(--glass-strong);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    color: var(--ink); font: inherit; font-size: 12px; font-weight: 600;
+    padding: 6px 13px; border-radius: 999px; cursor: pointer; box-shadow: var(--shadow);
+  }
+  .undo-btn.show { display: inline-block; }
+  .undo-btn:hover { border-color: var(--blue); }
+
+  .sr-titles {
+    position: fixed; width: 1px; height: 1px; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap; z-index: 90;
+  }
+  .sr-titles:focus-within {
+    width: min(300px, 84vw); height: auto; max-height: 60vh; overflow-y: auto; clip: auto;
+    white-space: normal; top: 84px; left: 24px; padding: 12px; border-radius: 16px;
+    background: var(--glass-strong); border: 1px solid rgba(91,140,255,.4);
+    box-shadow: 0 18px 50px rgba(20,33,61,.16);
+  }
+  .sr-titles p { margin: 0 0 8px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-faint); }
+  .sr-titles button {
+    display: block; width: 100%; text-align: left; border: 0; background: none;
+    color: var(--ink); font: inherit; font-size: 13px; padding: 7px 8px; border-radius: 8px; cursor: pointer;
+  }
+  .sr-titles button:hover, .sr-titles button:focus-visible { background: rgba(91,140,255,.16); }
+
+  #fallback {
+    position: fixed; inset: 0; z-index: 2; display: none; overflow-y: auto; padding: 108px 32px 120px;
+  }
+  #fallback.show { display: block; }
+  .fallback-head { text-align: center; font-size: 12px; color: var(--ink-muted); margin-bottom: 26px; }
+  .fallback-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px,1fr)); gap: 16px; max-width: 1120px; margin: 0 auto; }
+  .flat-card {
+    position: relative; aspect-ratio: 2/3; border-radius: 16px;
+    border: 2px solid rgba(255,255,255,.95); padding: 14px;
+    display: flex; flex-direction: column; justify-content: flex-end; text-align: left;
+    color: #fff; cursor: pointer; overflow: hidden; box-shadow: 0 12px 30px rgba(91,140,255,.22);
+    transition: transform .2s, opacity .2s;
+  }
+  .flat-card:hover { transform: translateY(-5px); }
+  .flat-card .flat-top { position: absolute; top: 12px; left: 14px; font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: rgba(255,255,255,.9); }
+  .flat-card .flat-title { font-family: var(--display); font-size: 19px; line-height: 1.12; font-weight: 600; text-shadow: 0 1px 10px rgba(20,33,61,.5); }
+  .flat-card .flat-crime { font-size: 10px; color: #fff; margin-top: 6px; }
+  .flat-card.dim { opacity: .45; }
+  .flat-card.gone { opacity: .18; filter: grayscale(.6); }
+
+  :focus-visible { outline: 2px solid var(--accent-deep); outline-offset: 3px; }
+  @media (max-width: 720px) {
+    .topbar { padding: 16px 16px; }
+    .logo { font-size: 27px; }
+    .glass-btn { font-size: 11.5px; padding: 8px 11px; }
+    .bottom-dock { bottom: calc(18px + env(safe-area-inset-bottom,0px)); width: calc(100vw - 28px); }
+    #query { font-size: 14px; }
+    .detail {
+      top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-height: 72vh;
+      border-radius: 24px 24px 0 0; padding: 22px 20px calc(22px + env(safe-area-inset-bottom,0px));
+      transform: translateY(105%);
+    }
+    .detail.open { transform: none; }
+    body.detail-open .bottom-dock { opacity: 0; pointer-events: none; }
+    .corner-notes { top: 70px; bottom: auto; left: 18px; right: 18px; }
+    .disclaimer { max-width: 260px; line-height: 1.4; }
+    #fallback { padding: 116px 18px 120px; }
+    .fallback-grid { grid-template-columns: repeat(auto-fill, minmax(128px,1fr)); gap: 12px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
+  }
+</style>
+</head>
+<body>
+<canvas id="stage" tabindex="-1" aria-label="Interactive 3D galaxy of movie and series posters"></canvas>
+<div id="fallback" hidden>
+  <div class="fallback-head" id="fallbackHead">Flat view — 3D could not start</div>
+  <div class="fallback-grid" id="fallbackGrid"></div>
+</div>
+
+<div id="ui">
+  <header class="topbar">
+    <button class="logo" id="logo" type="button" aria-label="Movify, return to galaxy">Movify<span class="dot" aria-hidden="true"></span></button>
+    <nav class="view-switch" aria-label="Views">
+      <button class="glass-btn" id="btnGalaxy" type="button" aria-pressed="true">Galaxy</button>
+      <button class="glass-btn" id="btnVault" type="button" aria-pressed="false">Underrated vault</button>
+    </nav>
+  </header>
+
+  <div class="bottom-dock" id="bottomDock">
+    <div class="status" id="status" role="status" aria-live="polite">
+      <span id="statusText"></span>
+      <button class="reset-btn" id="resetBtn" type="button">Reset</button>
+    </div>
+    <form class="prompt-pill" id="promptForm" autocomplete="off">
+      <label for="query" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);">Describe what you feel like watching</label>
+      <input id="query" name="query" type="text" placeholder="Something like Dark, but less confusing" maxlength="160" spellcheck="false">
+      <button class="send-btn" type="submit" aria-label="Find picks">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
+      </button>
+    </form>
+    <div class="hint" id="hint">Swipe to spin, pinch to zoom, click a poster</div>
+  </div>
+
+  <div class="corner-notes">
+    <button class="undo-btn" id="undoBtn" type="button" aria-label="Undo last reaction">Undo</button>
+    <div class="disclaimer">Mockup with sample data. Ratings and streaming are placeholders.</div>
+  </div>
+
+  <nav class="sr-titles" id="srTitles" aria-label="All titles">
+    <p>Jump to a title</p>
+    <div id="srTitleList"></div>
+  </nav>
+</div>
+
+<div class="detail" id="detail" role="dialog" aria-modal="false" aria-labelledby="detailTitle" aria-hidden="true">
+  <div class="detail-head">
+    <div>
+      <div class="eyebrow" id="detailEyebrow"></div>
+      <h2 id="detailTitle"></h2>
+      <div class="meta" id="detailMeta"></div>
+      <div style="margin-top:10px"><span class="chip mood-chip" id="detailMood"></span></div>
+    </div>
+    <button class="close-btn" id="closeDetail" type="button" aria-label="Close details">×</button>
+  </div>
+  <div><div class="section-label">Why you'll like it</div><p class="why-line" id="detailWhy"></p></div>
+  <div><div class="section-label">Ratings</div><div class="ratings" id="detailRatings"></div></div>
+  <div><div class="section-label">Where to watch</div><div class="chips" id="detailWatch"></div></div>
+  <div><div class="section-label">Why people love it</div><p class="quote" id="detailLove"></p></div>
+  <div class="actions" id="detailActions">
+    <button class="action-btn" type="button" data-kind="love" aria-pressed="false">Love it</button>
+    <button class="action-btn" type="button" data-kind="not" aria-pressed="false">Not for me</button>
+    <button class="action-btn" type="button" data-kind="seen" aria-pressed="false">Seen it</button>
+  </div>
+</div>
+
+<script type="module">
+const DATA = [
+  { id:'coherence', title:'Coherence', year:2013, type:'Film', motif:0, match:.97, ignored:86,
+    why:'A dinner-party sci-fi that turns paranoia into pure clockwork.', love:'Everyone is convincing, and the budget disappears by minute twenty.',
+    ratings:{IMDb:7.2,'Rotten Tomatoes':89,Metacritic:68,Letterboxd:3.9}, watch:['MUBI','Prime Video'] },
+  { id:'burning', title:'Burning', year:2018, type:'Film', motif:1, match:.94, ignored:82,
+    why:'Slow-burn dread where the quietest gesture carries the most weight.', love:'One scene of dusk and jazz stays with you for weeks.',
+    ratings:{IMDb:7.0,'Rotten Tomatoes':98,Metacritic:89,Letterboxd:4.0}, watch:['MUBI','Criterion'] },
+  { id:'ugly', title:'Ugly', year:2014, type:'Film', motif:2, match:.72, ignored:91,
+    why:'An unflinching crime spiral with no clean heroes and no easy exits.', love:'Its rage feels earned, and the last shot is brutal.',
+    ratings:{IMDb:7.3,'Rotten Tomatoes':78,Letterboxd:3.8}, watch:['Prime Video','Apple TV+'] },
+  { id:'dark', title:'Dark', year:2017, type:'Series', motif:3, match:.96, ignored:0,
+    why:'Time travel as family grief, stitched together with uncanny precision.', love:'Every clue pays off three episodes later.',
+    ratings:{IMDb:8.7,'Rotten Tomatoes':95,Metacritic:82,Letterboxd:4.2}, watch:['Netflix'] },
+  { id:'prisoners', title:'Prisoners', year:2013, type:'Film', motif:4, match:.88, ignored:0,
+    why:'A moral thriller that keeps tightening long after you guess the plot.', love:'Roger Deakins turns rain and winter light into dread.',
+    ratings:{IMDb:8.1,'Rotten Tomatoes':81,Metacritic:70,Letterboxd:4.0}, watch:['Prime Video','Apple TV+'] },
+  { id:'andhadhun', title:'Andhadhun', year:2018, type:'Film', motif:5, match:.93, ignored:0,
+    why:'A pitch-black comedy of mistakes where every replay changes the story.', love:'The piano scenes are playful, then suddenly terrifying.',
+    ratings:{IMDb:8.2,'Rotten Tomatoes':92,Letterboxd:4.1}, watch:['Prime Video','Netflix'] },
+  { id:'timecrimes', title:'Timecrimes', year:2007, type:'Film', motif:0, match:.91, ignored:89,
+    why:'A tight, clever time-loop puzzle built from a handful of rooms.', love:'It trusts the audience to catch up without ever cheating.',
+    ratings:{IMDb:7.1,'Rotten Tomatoes':86,Metacritic:65,Letterboxd:3.8}, watch:['MUBI','Apple TV+'] },
+  { id:'predestination', title:'Predestination', year:2014, type:'Film', motif:0, match:.84, ignored:88,
+    why:'A paradox thriller that folds its own ending into the beginning.', love:'Ethan Hawke sells the impossible as inevitable.',
+    ratings:{IMDb:7.4,'Rotten Tomatoes':84,Metacritic:68,Letterboxd:3.9}, watch:['Prime Video','MUBI'] },
+  { id:'counterpart', title:'Counterpart', year:2017, type:'Series', motif:6, match:.79, ignored:94,
+    why:'Cold War espionage with a quieter, more human duplicate-world twist.', love:'J.K. Simmons plays two men with completely different regrets.',
+    ratings:{IMDb:8.0,'Rotten Tomatoes':93,Letterboxd:3.9}, watch:['Starz','Apple TV+'] },
+  { id:'tumbbad', title:'Tumbbad', year:2018, type:'Film', motif:7, match:.90, ignored:84,
+    why:'Folk horror with a mythology all its own and rain that never stops.', love:'It feels like a fable dug out of a wet hillside.',
+    ratings:{IMDb:8.2,'Rotten Tomatoes':92,Letterboxd:4.0}, watch:['Prime Video'] },
+  { id:'perfect-blue', title:'Perfect Blue', year:1997, type:'Film', motif:8, match:.86, ignored:0,
+    why:'A pop-idol thriller that dissolves identity frame by frame.', love:'Satoshi Kon cuts reality like a magician with a scalpel.',
+    ratings:{IMDb:8.0,'Rotten Tomatoes':94,Letterboxd:4.2}, watch:['Criterion','MUBI'] },
+  { id:'handmaiden', title:'The Handmaiden', year:2016, type:'Film', motif:9, match:.85, ignored:0,
+    why:'A lush, playful heist that keeps rewriting who is conning whom.', love:'Every reveal makes the previous scene hotter and smarter.',
+    ratings:{IMDb:8.1,'Rotten Tomatoes':94,Metacritic:84,Letterboxd:4.1}, watch:['MUBI','Prime Video'] },
+  { id:'severance', title:'Severance', year:2022, type:'Series', motif:3, match:.95, ignored:0,
+    why:'Office satire that turns work-life balance into existential horror.', love:'The hallway choreography is as unsettling as the dialogue.',
+    ratings:{IMDb:8.7,'Rotten Tomatoes':97,Metacritic:83,Letterboxd:4.3}, watch:['Apple TV+'] },
+  { id:'mr-robot', title:'Mr. Robot', year:2015, type:'Series', motif:4, match:.89, ignored:0,
+    why:'Hacker paranoia with an aching, off-kilter heart underneath.', love:'The fourth wall becomes part of the story, not a gimmick.',
+    ratings:{IMDb:8.5,'Rotten Tomatoes':94,Metacritic:86,Letterboxd:4.3}, watch:['Prime Video','Apple TV+'] },
+  { id:'paatal-lok', title:'Paatal Lok', year:2020, type:'Series', motif:2, match:.76, ignored:79,
+    why:'An investigative thriller that treats the city itself as a suspect.', love:'Jaideep Ahlawat makes exhaustion feel like a superpower.',
+    ratings:{IMDb:8.1,'Rotten Tomatoes':96,Letterboxd:4.0}, watch:['Prime Video'] },
+  { id:'your-name', title:'Your Name.', year:2016, type:'Film', motif:1, match:.82, ignored:0,
+    why:'A body-swap romance that turns distance into something physical.', love:'The comet sequence is pure kinetic longing.',
+    ratings:{IMDb:8.4,'Rotten Tomatoes':95,Metacritic:81,Letterboxd:4.2}, watch:['Netflix','Crunchyroll'] },
+  { id:'cache', title:'Caché', year:2005, type:'Film', motif:6, match:.68, ignored:95,
+    why:'A thriller built from a single staring frame and what it refuses to show.', love:'It makes you interrogate your own watching.',
+    ratings:{IMDb:7.6,'Rotten Tomatoes':91,Metacritic:81,Letterboxd:4.0}, watch:['Criterion','MUBI'] },
+  { id:'amores-perros', title:'Amores Perros', year:2000, type:'Film', motif:10, match:.70, ignored:87,
+    why:'Three lives collided by one crash, each more raw than the last.', love:'The dog sequence is almost unbearable in the best way.',
+    ratings:{IMDb:8.1,'Rotten Tomatoes':93,Metacritic:84,Letterboxd:4.1}, watch:['Criterion','MUBI'] },
+  { id:'lives-of-others', title:'The Lives of Others', year:2006, type:'Film', motif:4, match:.73, ignored:0,
+    why:'A surveillance drama where listening becomes a form of love.', love:'The ending lands like a door closing gently.',
+    ratings:{IMDb:8.4,'Rotten Tomatoes':92,Metacritic:89,Letterboxd:4.1}, watch:['MUBI','Apple TV+'] },
+  { id:'gone-girl', title:'Gone Girl', year:2014, type:'Film', motif:8, match:.81, ignored:0,
+    why:'A marriage mystery that gleefully turns the camera on the audience.', love:'Rosamund Pike is icy, funny, and completely unforgettable.',
+    ratings:{IMDb:8.1,'Rotten Tomatoes':88,Metacritic:79,Letterboxd:4.1}, watch:['Netflix','Prime Video'] },
+  { id:'devilman', title:'Devilman Crybaby', year:2018, type:'Series', motif:2, match:.74, ignored:0,
+    why:'Anime apocalypse with the emotional volume turned all the way up.', love:'The final ten minutes are pure heartbreak and motion.',
+    ratings:{IMDb:8.1,'Rotten Tomatoes':100,Letterboxd:4.2}, watch:['Netflix'] },
+  { id:'kahaani', title:'Kahaani', year:2012, type:'Film', motif:9, match:.77, ignored:0,
+    why:'A pregnancy, a disappearance, and one of cinema’s great last turns.', love:'Vidya Balan carries the entire city on her shoulders.',
+    ratings:{IMDb:8.1,'Rotten Tomatoes':92,Letterboxd:3.9}, watch:['Prime Video','Netflix'] },
+  { id:'paddington-2', title:'Paddington 2', year:2017, type:'Film', motif:10, match:.78, ignored:0,
+    why:'A kind little bear makes everyone around him better.', love:'It is impossible to watch without smiling.',
+    ratings:{IMDb:7.8,'Rotten Tomatoes':99,Metacritic:88,Letterboxd:4.0}, watch:['Prime Video','Apple TV+'] },
+  { id:'memories-of-murder', title:'Memories of Murder', year:2003, type:'Film', motif:1, match:.92, ignored:76,
+    why:'A procedural that starts bumbling and ends in aching recognition.', love:'That final look into the camera rewires the whole film.',
+    ratings:{IMDb:8.1,'Rotten Tomatoes':95,Metacritic:86,Letterboxd:4.2}, watch:['Criterion','MUBI'] }
+];
+for (let i = 0; i < DATA.length; i++) DATA[i].index = i;
+const BY_ID = Object.create(null);
+for (const d of DATA) BY_ID[d.id] = d;
+
+/* ---------- Mood themes: one table drives CSS vars + shader uniforms ---------- */
+const MOOD_BY_ID = {
+  coherence:'mind', burning:'dreamy', ugly:'dark', dark:'mind', prisoners:'dark',
+  andhadhun:'dark', timecrimes:'mind', predestination:'mind', counterpart:'mind',
+  tumbbad:'mind', 'perfect-blue':'wild', handmaiden:'dark', severance:'mind',
+  'mr-robot':'mind', 'paatal-lok':'dark', 'your-name':'dreamy', cache:'dark',
+  'amores-perros':'wild', 'lives-of-others':'dark', 'gone-girl':'dark',
+  devilman:'wild', kahaani:'dark', 'paddington-2':'warm', 'memories-of-murder':'dark'
+};
+for (const d of DATA) d.mood = MOOD_BY_ID[d.id] || 'daylight';
+function hexRGB(hex){ const n = parseInt(hex.slice(1), 16); return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; }
+function linVal(v){ return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+function srgbVal(v){ v = Math.max(0, Math.min(1, v)); return v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055; }
+const MOOD_DEFS = {
+  daylight:{ label:'Daylight',       skyTop:'#dff1ff', skyBot:'#fbe3f1', cloud:'#ffffff', sun:'#ffc94d', blobA:'#5b8cff', blobB:'#ff86b8', glint:'#ffc94d', deep:'#9bb8ff', haze:'#eef2ff', accentDeep:'#2f4fd0', particle:'#ffffff', glass:'#ffffff', glassA:.68, line:'#ffffff', ink:'#14213d', sunI:.11, blobSpeed:1,   blobAmp:1,   drift:1 },
+  dark:    { label:'Dark and tense', skyTop:'#171040', skyBot:'#33215e', cloud:'#5f74d6', sun:'#ff5a76', blobA:'#4f7cff', blobB:'#ff3b57', glint:'#ffd166', deep:'#b03a5b', haze:'#93a7ff', accentDeep:'#ff8fa5', particle:'#aebfff', glass:'#141a3d', glassA:.74, line:'#aebfff', ink:'#eef1ff', sunI:.06, blobSpeed:.8,  blobAmp:.9,  drift:.7 },
+  wild:    { label:'Wild',           skyTop:'#f04dff', skyBot:'#ffc21a', cloud:'#ffd9f7', sun:'#fff23d', blobA:'#8b2bff', blobB:'#ff2fb3', glint:'#ffe23d', deep:'#c2189e', haze:'#ffc2ee', accentDeep:'#a8007d', particle:'#ffffff', glass:'#fff0fd', glassA:.8,  line:'#ffffff', ink:'#33054d', sunI:.2,  blobSpeed:1.6, blobAmp:1.3, drift:2.1 },
+  dreamy:  { label:'Dreamy',         skyTop:'#b9a5ff', skyBot:'#cfe9ff', cloud:'#ffffff', sun:'#fff3b0', blobA:'#7fb2ff', blobB:'#ff9fd0', glint:'#fff3b0', deep:'#c3b2ff', haze:'#e6dcff', accentDeep:'#6a3df0', particle:'#ffffff', glass:'#ffffff', glassA:.76, line:'#ffffff', ink:'#2c2358', sunI:.1,  blobSpeed:.55, blobAmp:.7,  drift:.5 },
+  mind:    { label:'Mind-bending',   skyTop:'#06324a', skyBot:'#3b1d6e', cloud:'#1fb6c9', sun:'#54f2ff', blobA:'#12c2b8', blobB:'#8b3dff', glint:'#54f2ff', deep:'#274b9f', haze:'#7fe7dc', accentDeep:'#7df2ff', particle:'#8ff2ff', glass:'#061a28', glassA:.76, line:'#8ff2ff', ink:'#d8fbff', sunI:.12, blobSpeed:1.15,blobAmp:1.1, drift:1.2 },
+  warm:    { label:'Warm-hearted',   skyTop:'#ffd9c2', skyBot:'#fff1d6', cloud:'#fff8ee', sun:'#ffc94d', blobA:'#ff9e7a', blobB:'#ff7a9e', glint:'#ffc94d', deep:'#ffab8a', haze:'#ffe3c2', accentDeep:'#c22e5c', particle:'#ffffff', glass:'#fffaf0', glassA:.82, line:'#ffffff', ink:'#43182b', sunI:.16, blobSpeed:.85, blobAmp:.95,drift:.8 }
+};
+const MOOD_CH = ['skyTop','skyBot','cloud','sun','blobA','blobB','glint','deep','haze','accentDeep','particle','glass','line','ink'];
+const MOOD_NUM = ['glassA','sunI','blobSpeed','blobAmp','drift'];
+function bgLumOf(glassLin, skyTopLin, glassA){
+  return 0.2126 * (glassLin[0] * glassA + skyTopLin[0] * (1 - glassA)) +
+         0.7152 * (glassLin[1] * glassA + skyTopLin[1] * (1 - glassA)) +
+         0.0722 * (glassLin[2] * glassA + skyTopLin[2] * (1 - glassA));
+}
+const MOODS = {};
+for (const name of Object.keys(MOOD_DEFS)) {
+  const def = MOOD_DEFS[name], m = { label: def.label };
+  for (const ch of MOOD_CH) { m[ch] = hexRGB(def[ch]); m[ch + 'Lin'] = m[ch].map(linVal); }
+  for (const n of MOOD_NUM) m[n] = def[n];
+  m.bgLum = bgLumOf(m.glassLin, m.skyTopLin, def.glassA);
+  MOODS[name] = m;
+}
+function blankMood(){ const o = {}; for (const ch of MOOD_CH) o[ch] = [0, 0, 0]; for (const n of MOOD_NUM) o[n] = 0; return o; }
+const moodCur = blankMood(), moodFrom = blankMood(), moodFromLin = blankMood();
+let moodTo = MOODS.daylight, moodName = 'daylight', moodTrans = null, moodTickOn = false, moodSwitchT = 0.5, moodFromBgLum = MOODS.daylight.bgLum;
+for (const ch of MOOD_CH) { moodCur[ch][0] = MOODS.daylight[ch][0]; moodCur[ch][1] = MOODS.daylight[ch][1]; moodCur[ch][2] = MOODS.daylight[ch][2]; }
+for (const n of MOOD_NUM) moodCur[n] = MOODS.daylight[n];
+function applyMoodCSS(useToInk){
+  const root = document.documentElement.style;
+  const css = a => 'rgb(' + Math.round(a[0] * 255) + ',' + Math.round(a[1] * 255) + ',' + Math.round(a[2] * 255) + ')';
+  const cssA = (a, al) => 'rgba(' + Math.round(a[0] * 255) + ',' + Math.round(a[1] * 255) + ',' + Math.round(a[2] * 255) + ',' + al.toFixed(3) + ')';
+  const ink = useToInk ? moodTo.ink : moodFrom.ink;
+  root.setProperty('--sky1', css(moodCur.skyTop));
+  root.setProperty('--sky2', css(moodCur.skyBot));
+  root.setProperty('--blue', css(moodCur.blobA));
+  root.setProperty('--pink', css(moodCur.blobB));
+  root.setProperty('--yellow', css(moodCur.glint));
+  root.setProperty('--line', css(moodCur.line));
+  root.setProperty('--accent-deep', css(moodCur.accentDeep));
+  root.setProperty('--ink', css(ink));
+  root.setProperty('--ink-muted', cssA(ink, .88));
+  root.setProperty('--ink-faint', cssA(ink, .72));
+  root.setProperty('--glass', cssA(moodCur.glass, moodCur.glassA));
+  root.setProperty('--glass-strong', cssA(moodCur.glass, Math.min(1, moodCur.glassA + .14)));
+}
+function moodTick(now){
+  if (!moodTrans) { moodTickOn = false; return; }
+  let t = (now - moodTrans.start) / moodTrans.dur; if (t > 1) t = 1; else if (t < 0) t = 0;
+  const e = t * t * (3 - 2 * t);
+  for (const ch of MOOD_CH) for (let i = 0; i < 3; i++)
+    moodCur[ch][i] = srgbVal(moodFromLin[ch][i] + (moodTo[ch + 'Lin'][i] - moodFromLin[ch][i]) * e);
+  for (const n of MOOD_NUM) moodCur[n] = moodFrom[n] + (moodTo[n] - moodFrom[n]) * e;
+  applyMoodCSS(t >= moodSwitchT); // text colour flips at the best-contrast crossover, never through muddy mid-tones
+  if (t < 1) requestAnimationFrame(moodTick);
+  else { moodTrans = null; moodTickOn = false; applyMoodCSS(true); }
+}
+function setMood(name){
+  if (!MOODS[name] || (name === moodName && !moodTrans)) return;
+  for (const ch of MOOD_CH) for (let i = 0; i < 3; i++) {
+    moodFrom[ch][i] = moodCur[ch][i];
+    moodFromLin[ch][i] = linVal(moodCur[ch][i]);
+  }
+  for (const n of MOOD_NUM) moodFrom[n] = moodCur[n];
+  moodFromBgLum = bgLumOf(moodFromLin.glass, moodFromLin.skyTop, moodCur.glassA);
+  moodTo = MOODS[name]; moodName = name;
+  const denom = moodFromBgLum - moodTo.bgLum;
+  moodSwitchT = Math.abs(denom) < 1e-4 ? 0.5 : Math.max(0, Math.min(1, (moodFromBgLum - 0.183) / denom));
+  if (reduced.matches) {
+    for (const ch of MOOD_CH) for (let i = 0; i < 3; i++) moodCur[ch][i] = moodTo[ch][i];
+    for (const n of MOOD_NUM) moodCur[n] = moodTo[n];
+    moodTrans = null; applyMoodCSS(true); return;
+  }
+  moodTrans = { start: performance.now(), dur: 1200 };
+  if (!moodTickOn) { moodTickOn = true; requestAnimationFrame(moodTick); }
+}
+const UNDERRATED = DATA.filter(d => d.ignored > 0);
+const SCALES = { IMDb:10, 'Rotten Tomatoes':100, Metacritic:100, Letterboxd:5 };
+function formatScore(name, v) {
+  if (name === 'Rotten Tomatoes') return v + '%';
+  if (name === 'Metacritic') return v + '/100';
+  return v.toFixed(1) + (name === 'IMDb' ? '/10' : '/5');
+}
+function scoreAria(name, v) {
+  return name === 'Rotten Tomatoes' ? v + ' percent of critics liked it' : name + ' ' + v + ' out of ' + SCALES[name];
+}
+function seeded(n) { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
+
+const state = { view:'galaxy', picks:[], selected:null, reactions:Object.create(null), history:[] };
+const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+let sceneAPI = null;
+
+/* ---------- Shared UI ---------- */
+const $ = id => document.getElementById(id);
+const detailEl = $('detail'), statusEl = $('status'), statusTextEl = $('statusText');
+const undoBtn = $('undoBtn'), hintEl = $('hint');
+const fallbackEl = $('fallback'), fallbackGrid = $('fallbackGrid'), fallbackHead = $('fallbackHead');
+const badges = new Map();
+
+function setStatus(text) {
+  statusTextEl.textContent = '';
+  if (text) {
+    const label = document.createElement('span'); label.textContent = '5 picks for: ';
+    const value = document.createElement('strong'); value.textContent = text;
+    statusTextEl.append(label, value); statusEl.classList.add('show');
+  } else statusEl.classList.remove('show');
+}
+function syncReactionsUI() {
+  undoBtn.classList.toggle('show', state.history.length > 0);
+  const last = state.history[state.history.length - 1];
+  if (last) undoBtn.setAttribute('aria-label', 'Undo ' + last.kind + ' for ' + BY_ID[last.id].title);
+  const cur = state.selected ? state.reactions[state.selected] : null;
+  for (const b of detailEl.querySelectorAll('.action-btn')) b.setAttribute('aria-pressed', String(cur === b.dataset.kind));
+  if (sceneAPI) sceneAPI.syncReactions();
+  if (fallbackEl.classList.contains('show')) renderFallback();
+}
+function applyReaction(kind) {
+  if (!state.selected) return;
+  const id = state.selected, prev = state.reactions[id] || null;
+  if (prev === kind) return;
+  state.reactions[id] = kind;
+  state.history.push({ id, prev, kind });
+  syncReactionsUI();
+}
+function undoReaction() {
+  const last = state.history.pop();
+  if (!last) return;
+  if (last.prev) state.reactions[last.id] = last.prev;
+  else delete state.reactions[last.id];
+  syncReactionsUI();
+}
+function openDetail(id) {
+  const item = BY_ID[id];
+  if (!item) return;
+  state.selected = id;
+  setMood(item.mood || 'daylight');
+  $('detailMood').textContent = 'Mood: ' + MOODS[item.mood || 'daylight'].label;
+  $('detailEyebrow').textContent = item.type;
+  $('detailTitle').textContent = item.title;
+  $('detailMeta').textContent = item.year + (item.ignored ? ' · ' + item.ignored + '% ignored' : '');
+  $('detailWhy').textContent = item.why;
+  $('detailLove').textContent = item.love;
+  const ratings = $('detailRatings'); ratings.replaceChildren();
+  for (const [name, val] of Object.entries(item.ratings)) {
+    const box = document.createElement('div'); box.className = 'rating';
+    const row = document.createElement('div'); row.className = 'rating-row';
+    const label = document.createElement('span'); label.textContent = name;
+    const score = document.createElement('strong'); score.textContent = formatScore(name, val);
+    row.append(label, score); box.append(row);
+    if (name === 'Rotten Tomatoes') { const cap = document.createElement('small'); cap.textContent = 'of critics liked it'; box.append(cap); }
+    const bar = document.createElement('div'); bar.className = 'bar';
+    bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', scoreAria(name, val));
+    const fill = document.createElement('i'); fill.style.width = Math.round(val / SCALES[name] * 100) + '%';
+    bar.append(fill); box.append(bar); ratings.append(box);
+  }
+  const watch = $('detailWatch'); watch.replaceChildren();
+  for (const w of item.watch) { const chip = document.createElement('span'); chip.className = 'chip'; chip.textContent = w; watch.append(chip); }
+  detailEl.classList.add('open'); detailEl.setAttribute('aria-hidden', 'false');
+  document.body.classList.add('detail-open');
+  syncReactionsUI();
+  if (sceneAPI) sceneAPI.select(id);
+}
+function closeDetail() {
+  if (!state.selected) return;
+  const hadFocus = detailEl.contains(document.activeElement);
+  state.selected = null;
+  setMood('daylight');
+  detailEl.classList.remove('open'); detailEl.setAttribute('aria-hidden', 'true');
+  document.body.classList.remove('detail-open');
+  if (hadFocus) $('stage').focus({ preventScroll: true });
+  syncReactionsUI();
+  if (sceneAPI) sceneAPI.clearSelection();
+}
+function setView(view) {
+  if (state.view === view) return;
+  state.view = view; state.picks = []; setStatus(''); closeDetail(); setMood('daylight');
+  $('btnGalaxy').setAttribute('aria-pressed', String(view === 'galaxy'));
+  $('btnVault').setAttribute('aria-pressed', String(view === 'vault'));
+  hintEl.textContent = 'Swipe to spin, pinch to zoom, click a poster';
+  if (sceneAPI) sceneAPI.setView(view);
+  if (fallbackEl.classList.contains('show')) renderFallback();
+}
+function scriptedPicks(query) {
+  const q = query.toLowerCase();
+  const groups = [
+    [/dark|confus|mind|twist|time|paradox|puzzle|brain/, ['coherence','timecrimes','predestination','dark','counterpart']],
+    [/india|hindi|bollywood|mumbai|desi/, ['andhadhun','tumbbad','paatal-lok','ugly','kahaani']],
+    [/korea|korean|seoul/, ['burning','handmaiden','memories-of-murder','dark','perfect-blue']],
+    [/anime|japan|japanese/, ['perfect-blue','your-name','devilman','coherence','burning']],
+    [/crime|thriller|murder|detective|investigat/, ['prisoners','memories-of-murder','paatal-lok','gone-girl','ugly']],
+    [/love|romance|heart|beautiful|feel/, ['your-name','handmaiden','lives-of-others','burning','amores-perros']],
+    [/scary|horror|creepy|dread|eerie/, ['tumbbad','perfect-blue','dark','burning','coherence']],
+    [/under|hidden|ignore|vault|obscure/, ['cache','counterpart','timecrimes','predestination','ugly']],
+    [/work|office|corporate|boss/, ['severance','mr-robot','counterpart','dark','prisoners']]
+  ];
+  for (const [re, ids] of groups) if (re.test(q)) return ids;
+  const defaults = [
+    ['coherence','dark','andhadhun','burning','severance'],
+    ['timecrimes','tumbbad','perfect-blue','mr-robot','memories-of-murder'],
+    ['prisoners','handmaiden','counterpart','your-name','cache']
+  ];
+  let h = 0; for (let i = 0; i < q.length; i++) h = (h * 31 + q.charCodeAt(i)) >>> 0;
+  return defaults[h % defaults.length];
+}
+function submitQuery(raw) {
+  const text = raw.trim();
+  if (!text) return;
+  if (state.view !== 'galaxy') {
+    state.view = 'galaxy';
+    $('btnGalaxy').setAttribute('aria-pressed', 'true');
+    $('btnVault').setAttribute('aria-pressed', 'false');
+    if (sceneAPI) sceneAPI.setView('galaxy');
+  }
+  let picks = scriptedPicks(text).filter(id => state.reactions[id] !== 'not');
+  if (picks.length < 5) for (const d of DATA) {
+    if (picks.length >= 5) break;
+    if (state.reactions[d.id] !== 'not' && !picks.includes(d.id)) picks.push(d.id);
+  }
+  state.picks = picks.slice(0, 5);
+  { // theme follows the most common mood among the 5 picks (ties: earliest pick wins)
+    const counts = {};
+    for (const pid of state.picks) { const m = BY_ID[pid].mood; counts[m] = (counts[m] || 0) + 1; }
+    let bestMood = 'daylight', bestN = -1;
+    for (const pid of state.picks) { const m = BY_ID[pid].mood; if (counts[m] > bestN) { bestN = counts[m]; bestMood = m; } }
+    setMood(bestMood);
+  }
+  setStatus(text);
+  if (sceneAPI) sceneAPI.applyPicks(state.picks);
+  if (fallbackEl.classList.contains('show')) renderFallback();
+}
+function resetPicks() {
+  state.picks = []; setStatus(''); setMood('daylight');
+  if (sceneAPI) sceneAPI.applyPicks([]);
+  if (fallbackEl.classList.contains('show')) renderFallback();
+}
+
+/* Distinct saturated Daylight-safe hues per title: blues, pinks, lilacs, cyans, yellows. No green/brown/orange. */
+const HUES = [218, 336, 272, 196, 228, 348, 208, 254, 310, 230, 322, 292, 204, 242, 338, 198, 264, 46, 224, 352, 314, 212, 330, 184];
+const DEEP_HUES = [226, 318, 260, 204, 232, 340, 210, 248, 300, 236, 326, 286, 212, 240, 332, 202, 268, 44, 228, 346, 306, 216, 324, 190];
+function itemPosterColors(item) {
+  const h = HUES[item.index % HUES.length], d = DEEP_HUES[item.index % DEEP_HUES.length];
+  const h2 = (h + 18 + Math.round(seeded(item.index * 7 + 2) * 26)) % 360;
+  const h3 = (h2 > 150 && h2 < 170) ? 330 : (h2 + 28) % 360;
+  return {
+    deep: 'hsl(' + d + ', 74%, 31%)',
+    deepA: a => 'hsla(' + d + ', 74%, 31%, ' + a + ')',
+    mid: 'hsl(' + h + ', 88%, 52%)',
+    c1: 'hsl(' + h + ', 96%, 63%)',
+    c1a: 'hsla(' + h + ', 96%, 63%, .55)',
+    c2: 'hsl(' + h2 + ', 100%, 78%)',
+    c3: 'hsl(' + h3 + ', 100%, 84%)'
+  };
+}
+function roundRectPath(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+function paintPoster(ctx, item) {
+  const W = 512, H = 768, p = itemPosterColors(item);
+  ctx.clearRect(0, 0, W, H);
+  ctx.save();
+  roundRectPath(ctx, 3, 3, W - 6, H - 6, 30); ctx.clip();
+  const base = ctx.createLinearGradient(0, 0, W * .5, H);
+  base.addColorStop(0, p.deep);
+  base.addColorStop(.55, p.mid);
+  base.addColorStop(1, p.deep);
+  ctx.fillStyle = base; ctx.fillRect(0, 0, W, H);
+
+  const glow = ctx.createRadialGradient(W * (.3 + seeded(item.index * 3) * .4), H * (.24 + seeded(item.index * 5) * .18), 12, W * .5, H * .32, 390);
+  glow.addColorStop(0, p.c2);
+  glow.addColorStop(.42, p.c1a);
+  glow.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.globalAlpha = .72; ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
+  ctx.globalAlpha = 1;
+
+  // Rich illustrated motifs tied to each story
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  ctx.strokeStyle = p.c3; ctx.fillStyle = p.c3; ctx.lineWidth = 3.5;
+  const m = item.motif;
+  if (m === 0) { // time loops / concentric orbits
+    for (let i = 0; i < 7; i++) {
+      ctx.globalAlpha = .7 - i * .08;
+      ctx.beginPath(); ctx.arc(W * .5, H * .35, 28 + i * 34, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.globalAlpha = .95; ctx.fillStyle = p.c2; ctx.beginPath(); ctx.arc(W * .5, H * .35, 22, 0, Math.PI * 2); ctx.fill();
+    for (let k = 0; k < 5; k++) { const a = k * 1.256; ctx.beginPath(); ctx.arc(W * .5 + Math.cos(a) * 130, H * .35 + Math.sin(a) * 130, 7, 0, 6.28); ctx.fill(); }
+  } else if (m === 1) { // horizon, dusk & comet
+    for (let i = 0; i < 9; i++) {
+      ctx.globalAlpha = .14 + i * .055;
+      ctx.beginPath(); ctx.ellipse(W * .5, 355 + i * 26, 250 - i * 16, 16 + i * 5, -.07, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.globalAlpha = .95; ctx.fillStyle = '#ffc94d'; ctx.beginPath(); ctx.arc(W * .68, 210, 48, 0, 6.28); ctx.fill();
+    ctx.globalAlpha = .7; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(W * .14, 470); ctx.lineTo(W * .86, 120); ctx.stroke();
+  } else if (m === 2) { // fractured shards
+    for (let i = 0; i < 18; i++) {
+      ctx.globalAlpha = .12 + seeded(i + item.year) * .5;
+      const x = 24 + i * 27, y = 110 + seeded(i * 3 + item.year) * 310;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 78, y + 46); ctx.lineTo(x + 24, y + 132); ctx.closePath(); ctx.stroke();
+    }
+  } else if (m === 3) { // labyrinth grid
+    ctx.globalAlpha = .32;
+    for (let x = 34; x < W - 20; x += 38) { ctx.beginPath(); ctx.moveTo(x, 60); ctx.lineTo(x, H - 170); ctx.stroke(); }
+    for (let y = 60; y < H - 170; y += 38) { ctx.beginPath(); ctx.moveTo(34, y); ctx.lineTo(W - 34, y); ctx.stroke(); }
+    ctx.globalAlpha = .95; ctx.fillStyle = p.c2; ctx.fillRect(152, 190, 208, 208);
+    ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = p.deep; ctx.fillRect(188, 226, 136, 136);
+    ctx.globalCompositeOperation = 'screen'; ctx.strokeStyle = p.c3;
+  } else if (m === 4) { // bars / surveillance columns
+    for (let i = 0; i < 12; i++) {
+      ctx.globalAlpha = .16 + i * .058;
+      ctx.fillStyle = i % 3 === 0 ? '#ffc94d' : p.c2;
+      ctx.fillRect(26 + i * 40, 50 + seeded(i + 7) * 65, 20, 360 - i * 12);
+    }
+  } else if (m === 5) { // eclipse & sound waves
+    ctx.globalAlpha = .95; ctx.fillStyle = '#ffc94d'; ctx.beginPath(); ctx.arc(W * .5, 265, 106, 0, 6.28); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = p.deep; ctx.beginPath(); ctx.arc(W * .6, 240, 96, 0, 6.28); ctx.fill();
+    ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = .65; ctx.strokeStyle = p.c2;
+    for (let i = 0; i < 6; i++) { ctx.beginPath(); ctx.arc(W * .5, 265, 126 + i * 25, -.7, 2.5); ctx.stroke(); }
+    for (let k = 0; k < 22; k++) { const x = 40 + k * 20, h = 20 + seeded(k + 9) * 70; ctx.globalAlpha = .38; ctx.fillRect(x, 470 - h, 8, h); }
+  } else if (m === 6) { // split worlds / doorways
+    ctx.globalAlpha = .28; ctx.fillRect(0, 0, W * .5, H);
+    ctx.globalAlpha = .85; ctx.beginPath(); ctx.moveTo(W * .5, 42); ctx.lineTo(W * .5, H - 160); ctx.stroke();
+    ctx.beginPath(); ctx.arc(W * .5, 280, 120, 0, 6.28); ctx.stroke();
+    ctx.fillStyle = p.c2; ctx.beginPath(); ctx.arc(W * .5, 280, 120, Math.PI, 6.28); ctx.fill();
+    ctx.globalAlpha = .5; ctx.fillRect(W * .5 - 48, 400, 96, 140);
+  } else if (m === 7) { // monolith & rain
+    ctx.globalAlpha = .75; ctx.fillStyle = p.c1;
+    ctx.beginPath(); ctx.moveTo(W * .5, 60); ctx.lineTo(W - 38, 470); ctx.lineTo(38, 470); ctx.closePath(); ctx.fill();
+    ctx.globalAlpha = .95; ctx.fillStyle = '#ffc94d'; ctx.beginPath(); ctx.arc(W * .5, 370, 34, 0, 6.28); ctx.fill();
+    ctx.strokeStyle = '#ffffff'; ctx.globalAlpha = .28; ctx.lineWidth = 2;
+    for (let i = 0; i < 30; i++) { const x = seeded(i * 5 + 1) * W, y = seeded(i * 9 + 2) * H; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 14, y + 46); ctx.stroke(); }
+  } else if (m === 8) { // mirrored identities
+    for (let i = 0; i < 6; i++) {
+      ctx.globalAlpha = .55 - i * .07;
+      ctx.save(); ctx.translate(W * .5, 270); ctx.rotate(i * .14);
+      ctx.strokeRect(-118 + i * 13, -118 + i * 13, 236 - i * 26, 236 - i * 26); ctx.restore();
+    }
+  } else if (m === 9) { // archways & veils
+    ctx.globalAlpha = .58;
+    ctx.beginPath(); ctx.arc(W * .5, 290, 140, Math.PI, 0); ctx.lineTo(W * .5 + 140, 500); ctx.lineTo(W * .5 - 140, 500); ctx.closePath(); ctx.stroke();
+    for (let i = 0; i < 5; i++) {
+      ctx.globalAlpha = .15 + i * .1; ctx.strokeStyle = i % 2 ? '#ffc94d' : p.c2;
+      ctx.beginPath(); ctx.arc(W * .5, 290, 140 - i * 26, Math.PI, 0); ctx.stroke();
+    }
+  } else { // crossed fates
+    ctx.globalAlpha = .6; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(24, 470); ctx.lineTo(W - 24, 90); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(24, 90); ctx.lineTo(W - 24, 470); ctx.stroke();
+    ctx.globalAlpha = .9; ctx.fillStyle = '#ffc94d'; ctx.beginPath(); ctx.arc(W * .5, 280, 82, 0, 6.28); ctx.fill();
+    ctx.globalAlpha = .5; ctx.beginPath(); ctx.arc(W * .5, 280, 130, 0, 6.28); ctx.stroke();
+  }
+  ctx.restore();
+
+  ctx.fillStyle = '#ffffff';
+  for (let i = 0; i < 110; i++) {
+    ctx.globalAlpha = .04 + seeded(i * 5 + item.year) * .1;
+    ctx.fillRect(seeded(i * 11 + item.year) * W, seeded(i * 17 + item.year) * H, 2, 2);
+  }
+  ctx.globalAlpha = 1;
+  // Coloured (not grey) scrim only behind the title block, in this poster's own hue.
+  const shade = ctx.createLinearGradient(0, 470, 0, H);
+  shade.addColorStop(0, p.deepA(0));
+  shade.addColorStop(.55, p.deepA(.62));
+  shade.addColorStop(1, p.deepA(.92));
+  ctx.fillStyle = shade; ctx.fillRect(0, 470, W, H - 470);
+
+  ctx.fillStyle = 'rgba(255,255,255,.96)';
+  ctx.font = '600 19px "DM Sans", sans-serif';
+  ctx.fillText((item.type === 'Film' ? 'FILM' : 'SERIES') + '  ·  ' + item.year, 40, 60);
+  // Glossy diagonal sheen baked into the art.
+  const sheen = ctx.createLinearGradient(0, 0, W, H * .75);
+  sheen.addColorStop(0, 'rgba(255,255,255,.20)');
+  sheen.addColorStop(.38, 'rgba(255,255,255,.05)');
+  sheen.addColorStop(.62, 'rgba(255,255,255,0)');
+  ctx.fillStyle = sheen; ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = '#ffffff';
+  let titleSize = 56, lines = [];
+  while (titleSize >= 34) {
+    ctx.font = '600 ' + titleSize + 'px "Fraunces", Georgia, serif';
+    lines = []; let line = '';
+    for (const w of item.title.split(' ')) {
+      const test = line ? line + ' ' + w : w;
+      if (ctx.measureText(test).width > W - 80 && line) { lines.push(line); line = w; }
+      else line = test;
+    }
+    if (line) lines.push(line);
+    if (lines.length <= 2) break;
+    titleSize -= 6;
+  }
+  const lineH = Math.round(titleSize * 1.08);
+  const startY = H - 42 - (lines.length - 1) * lineH;
+  ctx.fillStyle = p.c3; ctx.fillRect(40, startY - titleSize - 18, 74, 6);
+  ctx.fillStyle = '#ffffff';
+  for (let i = 0; i < lines.length; i++) ctx.fillText(lines[i], 38, startY + i * lineH);
+
+  ctx.globalAlpha = .96; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 11;
+  roundRectPath(ctx, 9, 9, W - 18, H - 18, 25); ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+function renderFallback() {
+  fallbackGrid.replaceChildren();
+  const list = state.view === 'vault' ? UNDERRATED : DATA;
+  for (const item of list) {
+    const card = document.createElement('button');
+    card.type = 'button'; card.className = 'flat-card';
+    const reaction = state.reactions[item.id];
+    if (reaction === 'seen') card.classList.add('dim');
+    if (reaction === 'not') card.classList.add('gone');
+    const p = itemPosterColors(item);
+    card.style.background = 'radial-gradient(circle at 70% 24%, ' + p.c2 + ' 0%, transparent 50%), linear-gradient(160deg, ' + p.mid + ', ' + p.deep + ' 82%)';
+    const top = document.createElement('span'); top.className = 'flat-top'; top.textContent = item.type + ' · ' + item.year;
+    const title = document.createElement('span'); title.className = 'flat-title'; title.textContent = item.title;
+    card.append(top, title);
+    if (state.view === 'vault') { const crime = document.createElement('span'); crime.className = 'flat-crime'; crime.textContent = 'Crime level · ' + item.ignored + '% ignored'; card.append(crime); }
+    card.setAttribute('aria-label', 'Open details for ' + item.title + ', ' + item.year);
+    card.addEventListener('click', () => openDetail(item.id));
+    fallbackGrid.append(card);
+  }
+  fallbackHead.textContent = 'Flat view — 3D could not start. Pick a title below.';
+}
+function enableFallback() {
+  fallbackEl.hidden = false; fallbackEl.classList.add('show');
+  $('stage').style.display = 'none';
+  hintEl.textContent = 'Flat view · select any title';
+  renderFallback();
+}
+const srList = $('srTitleList');
+for (const item of DATA) {
+  const b = document.createElement('button'); b.type = 'button';
+  b.textContent = item.title + ' · ' + item.year;
+  b.setAttribute('aria-label', 'Open details for ' + item.title + ', ' + item.year + ', ' + item.type);
+  b.addEventListener('click', () => openDetail(item.id));
+  srList.append(b);
+}
+$('btnGalaxy').addEventListener('click', () => { if (state.view !== 'galaxy') setView('galaxy'); else resetPicks(); });
+$('btnVault').addEventListener('click', () => setView('vault'));
+$('logo').addEventListener('click', () => { setView('galaxy'); resetPicks(); closeDetail(); });
+$('resetBtn').addEventListener('click', resetPicks);
+$('closeDetail').addEventListener('click', closeDetail);
+$('undoBtn').addEventListener('click', undoReaction);
+$('promptForm').addEventListener('submit', e => { e.preventDefault(); submitQuery($('query').value); });
+for (const b of detailEl.querySelectorAll('.action-btn')) b.addEventListener('click', () => applyReaction(b.dataset.kind));
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { closeDetail(); $('query').blur(); }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && state.history.length) { e.preventDefault(); undoReaction(); }
+});
+
+/* ---------- Three.js scene ---------- */
+function hasWebGL() {
+  try {
+    const c = document.createElement('canvas');
+    const gl = window.WebGLRenderingContext && (c.getContext('webgl2') || c.getContext('webgl'));
+    if (!gl) return false;
+    const ext = gl.getExtension('WEBGL_lose_context'); if (ext) ext.loseContext();
+    return true;
+  } catch (_) { return false; }
+}
+const NOISE_GLSL = `
+vec3 mod289(vec3 x){return x - floor(x*(1.0/289.0))*289.0;}
+vec4 mod289(vec4 x){return x - floor(x*(1.0/289.0))*289.0;}
+vec4 permute(vec4 x){return mod289(((x*34.0)+1.0)*x);}
+vec4 taylorInvSqrt(vec4 r){return 1.79284291400159 - 0.85373472095314*r;}
+float snoise(vec3 v){
+  const vec2 C = vec2(1.0/6.0, 1.0/3.0); const vec4 D = vec4(0.0,0.5,1.0,2.0);
+  vec3 i = floor(v + dot(v, C.yyy)); vec3 x0 = v - i + dot(i, C.xxx);
+  vec3 g = step(x0.yzx, x0.xyz); vec3 l = 1.0 - g;
+  vec3 i1 = min(g.xyz, l.zxy); vec3 i2 = max(g.xyz, l.zxy);
+  vec3 x1 = x0 - i1 + C.xxx; vec3 x2 = x0 - i2 + C.yyy; vec3 x3 = x0 - D.yyy;
+  i = mod289(i);
+  vec4 p = permute(permute(permute(i.z + vec4(0.0,i1.z,i2.z,1.0)) + i.y + vec4(0.0,i1.y,i2.y,1.0)) + i.x + vec4(0.0,i1.x,i2.x,1.0));
+  float n_ = 0.142857142857; vec3 ns = n_ * D.wyz - D.xzx;
+  vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+  vec4 x_ = floor(j * ns.z); vec4 y_ = floor(j - 7.0 * x_);
+  vec4 x = x_ * ns.x + ns.yyyy; vec4 y = y_ * ns.x + ns.yyyy;
+  vec4 h = 1.0 - abs(x) - abs(y);
+  vec4 b0 = vec4(x.xy,y.xy); vec4 b1 = vec4(x.zw,y.zw);
+  vec4 s0 = floor(b0)*2.0 + 1.0; vec4 s1 = floor(b1)*2.0 + 1.0;
+  vec4 sh = -step(h, vec4(0.0));
+  vec4 a0 = b0.xzyw + s0.xzyw*sh.xxyy; vec4 a1 = b1.xzyw + s1.xzyw*sh.zzww;
+  vec3 p0 = vec3(a0.xy,h.x); vec3 p1 = vec3(a0.zw,h.y); vec3 p2 = vec3(a1.xy,h.z); vec3 p3 = vec3(a1.zw,h.w);
+  vec4 norm = taylorInvSqrt(vec4(dot(p0,p0),dot(p1,p1),dot(p2,p2),dot(p3,p3)));
+  p0 *= norm.x; p1 *= norm.y; p2 *= norm.z; p3 *= norm.w;
+  vec4 m = max(0.6 - vec4(dot(x0,x0),dot(x1,x1),dot(x2,x2),dot(x3,x3)), 0.0); m = m*m;
+  return 42.0 * dot(m*m, vec4(dot(p0,x0),dot(p1,x1),dot(p2,x2),dot(p3,x3)));
+}`;
+const SKY_GLSL = `
+float hash21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float vnoise(vec2 p){
+  vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+  return mix(mix(hash21(i),hash21(i+vec2(1.0,0.0)),f.x),mix(hash21(i+vec2(0.0,1.0)),hash21(i+vec2(1.0,1.0)),f.x),f.y);
+}
+float fbm(vec2 p){ float s=0.0,a=0.5; for(int i=0;i<5;i++){s+=a*vnoise(p);p=p*2.02+vec2(13.7,9.1);a*=0.5;} return s; }
+vec3 skyColor(vec2 uv, float t, vec3 cTop, vec3 cBot, vec3 cCloud, vec3 cSun, float sunI){
+  vec3 col = mix(cTop, cBot, smoothstep(0.0,1.0, uv.y*0.65 + uv.x*0.35));
+  float n1 = fbm(uv*2.6 + vec2(t*0.008, -t*0.006));
+  float n2 = fbm(uv*4.1 - vec2(t*0.006, t*0.009) + n1*0.6);
+  float cloud = smoothstep(0.43,0.86,n1*0.6+n2*0.55);
+  vec3 pastel = mix(cCloud, cBot, n2*0.45);
+  col = mix(col, pastel, cloud*0.42);
+  float sun = exp(-length((uv - vec2(0.78,0.78))*vec2(1.1,1.4))*3.0);
+  col += cSun*sun*sunI;
+  col += cTop*exp(-length(uv-vec2(0.14,0.25))*2.6)*0.08;
+  return col;
+}`;
+
+async function initScene() {
+  if (!hasWebGL()) { enableFallback(); return; }
+  let THREE;
+  try { THREE = await import('three'); }
+  catch (_) { enableFallback(); return; }
+  THREE.ColorManagement.enabled = false;
+
+  const stage = $('stage');
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: stage, antialias: true, alpha: false, powerPreference: 'high-performance' }); }
+  catch (_) { enableFallback(); return; }
+  let pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  renderer.setPixelRatio(pixelRatio);
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.setClearColor(0xdff1ff, 1);
+
+  const scene = new THREE.Scene();
+  // No scene fog: front posters stay exact; back posters get a gentle manual haze.
+  const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, .1, 140);
+  const sceneRoot = new THREE.Group(); scene.add(sceneRoot);
+  const blobGroup = new THREE.Group(); scene.add(blobGroup);
+
+  const sky = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 },
+      uSkyTop: { value: new THREE.Color('#dff1ff') }, uSkyBot: { value: new THREE.Color('#fbe3f1') },
+      uCloud: { value: new THREE.Color('#ffffff') }, uSun: { value: new THREE.Color('#ffc94d') }, uSunI: { value: .11 } },
+    depthTest: false, depthWrite: false,
+    vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.9999,1.0); }',
+    fragmentShader: 'uniform float uTime; uniform vec3 uSkyTop,uSkyBot,uCloud,uSun; uniform float uSunI; varying vec2 vUv;\n' + SKY_GLSL + 'void main(){ gl_FragColor=vec4(skyColor(vUv,uTime,uSkyTop,uSkyBot,uCloud,uSun,uSunI),1.0); }'
+  }));
+  sky.renderOrder = -1000; sky.frustumCulled = false; scene.add(sky);
+
+  // Hero liquid-glass droplet: blue flowing into pink with a yellow glint
+  const blobUniforms = {
+    uTime: { value: 0 }, uSplash: { value: 0 }, uPointer: { value: 0 },
+    uPointerDir: { value: new THREE.Vector2(0, 0) },
+    uBlue: { value: new THREE.Color('#5b8cff') },
+    uPink: { value: new THREE.Color('#ff86b8') },
+    uYellow: { value: new THREE.Color('#ffc94d') },
+    uDeep: { value: new THREE.Color('#9bb8ff') },
+    uAmp: { value: 1 }, uFlowSpeed: { value: 1 }
+  };
+  const blobMat = new THREE.ShaderMaterial({
+    uniforms: blobUniforms, transparent: false,
+    vertexShader: NOISE_GLSL + `
+      uniform float uTime; uniform float uSplash; uniform float uPointer; uniform vec2 uPointerDir;
+      uniform float uAmp; uniform float uFlowSpeed;
+      varying vec3 vN; varying vec3 vV; varying vec3 vP; varying float vFlow;
+      vec3 dispPos(vec3 p){
+        float t = uTime * 0.16 * uFlowSpeed;
+        // One broad, low-frequency swell only: smooth liquid, no blotchy patches.
+        float n = (snoise(p * 0.85 + vec3(t, -t * 0.6, t * 0.4)) * 0.055
+                + snoise(p * 1.7 - vec3(t * 0.5, t * 0.4, -t * 0.4)) * 0.012) * uAmp;
+        float wave = sin(p.y * 3.0 - uTime * 3.0) * uSplash * 0.07 + uSplash * 0.05;
+        float bulge = pow(max(0.0,dot(p,normalize(vec3(uPointerDir,0.6)))),3.0) * uPointer * 0.05;
+        return p * (2.95 + n + wave + bulge);
+      }
+      void main(){
+        vec3 p = normalize(position);
+        vec3 up = abs(p.y) < 0.9 ? vec3(0.0,1.0,0.0) : vec3(1.0,0.0,0.0);
+        vec3 t1 = normalize(cross(up,p)); vec3 t2 = cross(p,t1);
+        float e = 0.012;
+        vec3 p0 = dispPos(p), p1 = dispPos(normalize(p + t1*e)), p2 = dispPos(normalize(p + t2*e));
+        vec3 nrm = normalize(cross(p1-p0, p2-p0));
+        vFlow = snoise(p * 1.4 + vec3(uTime*0.18, -uTime*0.13, 0.0));
+        vP = p; vN = normalize(normalMatrix * nrm);
+        vec4 mv = modelViewMatrix * vec4(p0,1.0); vV = -mv.xyz;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      uniform float uTime; uniform float uSplash;
+      uniform vec3 uBlue,uPink,uYellow,uDeep;
+      varying vec3 vN; varying vec3 vV; varying vec3 vP; varying float vFlow;
+      void main(){
+        vec3 N = normalize(vN), V = normalize(vV);
+        float ndv = max(dot(N,V),0.0);
+        float fres = pow(1.0 - ndv, 3.0);
+        vec3 P = normalize(vP);
+        // One broad, slow blue->pink flow (no high-frequency blotches).
+        vec3 fd = normalize(vec3(cos(uTime*0.07)*0.92, 0.38 + 0.18*sin(uTime*0.11), sin(uTime*0.07)*0.35));
+        float s = dot(P, fd) + 0.08*sin(uTime*0.20 + P.y*1.6 - P.x*1.2);
+        vec3 inner = mix(uBlue, uPink, smoothstep(-0.72, 0.82, s));
+        // Just a touch of yellow in one small pocket near the top highlight.
+        float yd = dot(P, normalize(vec3(0.25, 0.90, 0.45)));
+        inner = mix(inner, uYellow, smoothstep(0.88, 0.99, yd) * 0.28);
+        vec3 L1 = normalize(vec3(-0.5,0.85,0.7));
+        float ndl = max(dot(N,L1),0.0);
+        vec3 col = inner * (0.84 + 0.26*ndl);
+        // Thin iridescent rim only at the silhouette.
+        vec3 rim = mix(uBlue, uPink, clamp(0.5 + 0.5*s + fres*0.4, 0.0, 1.0));
+        rim = mix(rim, vec3(1.0), 0.45);
+        col = mix(col, rim, fres * 0.62);
+        // Crisp glossy highlights.
+        vec3 L2 = normalize(vec3(0.75,0.3,0.55));
+        vec3 H1 = normalize(L1+V), H2 = normalize(L2+V);
+        col += vec3(1.0) * (pow(max(dot(N,H1),0.0), 260.0)*0.65 + pow(max(dot(N,H1),0.0), 22.0)*0.06);
+        col += uYellow * pow(max(dot(N,H2),0.0), 60.0) * 0.12;
+        col += uPink * fres * uSplash * 0.18;
+        gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+      }`
+  });
+  const blob = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 32), blobMat);
+  blob.scale.setScalar(.82); // slightly smaller so the poster globe frames it
+  blobGroup.add(blob);
+  const droplets = []; // (orbiting droplet balls removed: they read as stray marbles)
+  // soft coloured halo behind blob
+  const haloCanvas = document.createElement('canvas'); haloCanvas.width = haloCanvas.height = 128;
+  const hctx = haloCanvas.getContext('2d');
+  const hg = hctx.createRadialGradient(64,64,4,64,64,64);
+  hg.addColorStop(0,'rgba(140,180,255,.34)'); hg.addColorStop(.4,'rgba(255,150,200,.16)'); hg.addColorStop(1,'rgba(255,255,255,0)');
+  hctx.fillStyle = hg; hctx.fillRect(0,0,128,128);
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map:new THREE.CanvasTexture(haloCanvas), transparent:true, depthWrite:false, opacity:.8 }));
+  halo.scale.set(11,11,1); blobGroup.add(halo);
+
+  // Soft glints, bokeh and tiny bubbles
+  const softCanvas = document.createElement('canvas'); softCanvas.width = softCanvas.height = 64;
+  const sctx = softCanvas.getContext('2d');
+  const sg = sctx.createRadialGradient(32,32,1,32,32,32);
+  sg.addColorStop(0,'rgba(255,255,255,.9)'); sg.addColorStop(.35,'rgba(255,255,255,.45)'); sg.addColorStop(1,'rgba(255,255,255,0)');
+  sctx.fillStyle = sg; sctx.fillRect(0,0,64,64);
+  const bubbleCanvas = document.createElement('canvas'); bubbleCanvas.width = bubbleCanvas.height = 64;
+  const bctx = bubbleCanvas.getContext('2d');
+  bctx.strokeStyle = 'rgba(255,255,255,.85)'; bctx.lineWidth = 3;
+  bctx.beginPath(); bctx.arc(32,32,24,0,6.28); bctx.stroke();
+  const bg2 = bctx.createRadialGradient(24,22,1,32,32,28);
+  bg2.addColorStop(0,'rgba(255,255,255,.55)'); bg2.addColorStop(1,'rgba(255,255,255,0)');
+  bctx.fillStyle = bg2; bctx.beginPath(); bctx.arc(32,32,24,0,6.28); bctx.fill();
+  const dustLayers = [];
+  const layerSpecs = [
+    { count:160, rMin:9, rMax:22, size:.42, tex:softCanvas, opacity:.7, speed:-.012 },
+    { count:36, rMin:7, rMax:17, size:.6, tex:bubbleCanvas, opacity:.65, speed:.008 }
+  ];
+  for (const spec of layerSpecs) {
+    const pos = new Float32Array(spec.count*3), col = new Float32Array(spec.count*3);
+    const palette = [new THREE.Color('#5b8cff'), new THREE.Color('#ff86b8'), new THREE.Color('#ffc94d'), new THREE.Color('#ffffff')];
+    for (let i=0;i<spec.count;i++){
+      const a=seeded(i*3+spec.count)*6.283, el=(seeded(i*5+spec.count)-.5)*2.4, r=spec.rMin+seeded(i*7+spec.count)*(spec.rMax-spec.rMin);
+      pos[i*3]=Math.cos(el)*Math.cos(a)*r; pos[i*3+1]=Math.sin(el)*r*.72; pos[i*3+2]=Math.cos(el)*Math.sin(a)*r;
+      const c=palette[i%4]; col[i*3]=c.r; col[i*3+1]=c.g; col[i*3+2]=c.b;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos,3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col,3));
+    const pts = new THREE.Points(geo, new THREE.PointsMaterial({
+      size:spec.size, map:new THREE.CanvasTexture(spec.tex), vertexColors:true,
+      transparent:true, opacity:spec.opacity, depthWrite:false, sizeAttenuation:true
+    }));
+    scene.add(pts); dustLayers.push({ points:pts, speed:spec.speed });
+  }
+
+  // Glossy rounded poster cards (unlit vivid art) + soft coloured shadow
+  const cardW = 1.62, cardH = 2.43;
+  // Flat plane: texture UVs are exact, no extruded side walls to grey the outline.
+  // Rounded corners come from the texture alpha (alphaTest discards them).
+  const cardGeo = new THREE.PlaneGeometry(cardW, cardH);
+  const shadowGeo = new THREE.PlaneGeometry(cardW*1.26, cardH*1.2);
+  const shadowCanvas = document.createElement('canvas'); shadowCanvas.width=shadowCanvas.height=128;
+  const shc=shadowCanvas.getContext('2d');
+  const shg=shc.createRadialGradient(64,64,8,64,64,64);
+  shg.addColorStop(0,'rgba(91,140,255,.34)'); shg.addColorStop(.55,'rgba(255,134,184,.15)'); shg.addColorStop(1,'rgba(255,255,255,0)');
+  shc.fillStyle=shg; shc.fillRect(0,0,128,128);
+  const shadowTex = new THREE.CanvasTexture(shadowCanvas);
+  // Posters use an unlit MeshBasicMaterial below: exact sRGB art, no fog wash-out.
+  const cards = [], cardById = Object.create(null), activeMeshes = [];
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  for (let i = 0; i < DATA.length; i++) {
+    const item = DATA[i];
+    const c = document.createElement('canvas'); c.width=512; c.height=768;
+    const ctx = c.getContext('2d'); paintPoster(ctx, item);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAniso; tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
+    const material = new THREE.MeshBasicMaterial({ map:tex, transparent:true, alphaTest:.45, depthWrite:true, side:THREE.FrontSide });
+    const mesh = new THREE.Mesh(cardGeo, material);
+    mesh.userData.id = item.id; mesh.position.set(0,.55,0);
+    const shadow = new THREE.Mesh(shadowGeo, new THREE.MeshBasicMaterial({ map:shadowTex, transparent:true, depthWrite:false, opacity:.55 }));
+    shadow.position.set(.12,-.16,-.12);
+    mesh.add(shadow);
+    sceneRoot.add(mesh);
+    // Posters wrapped on an invisible sphere: 3 latitude rows (-32/0/+32 deg), 8 per row,
+    // adjacent rows staggered by half a step. Equator row is offset so no poster
+    // sits dead-centre in front of the blob at rest.
+    const row = Math.floor(i / 8), slot = i % 8;
+    const lat = [32, 0, -32][row] * Math.PI / 180;
+    const lon = slot * (Math.PI / 4) + (row === 1 ? Math.PI / 8 : 0);
+    const SPHERE_R = 9.6;
+    const card = {
+      index:i, item, canvas:c, ctx, tex, mesh, material, shadow,
+      row, slot, lat, lon,
+      localPos: new THREE.Vector3(SPHERE_R * Math.cos(lat) * Math.sin(lon), SPHERE_R * Math.sin(lat), SPHERE_R * Math.cos(lat) * Math.cos(lon)),
+      bobPhase: seeded(i*43+8)*6.283, bobSpeed:.32+seeded(i*41+6)*.35,
+      targetPos: new THREE.Vector3(), introStart: new THREE.Vector3(0,.55,0),
+      targetYaw:0, targetOpacity:1, targetScale:1, haze:0,
+      op:1, hover:0, scale:1, vaultT:0, vaultCol:0, vaultRow:0, vaultLocalPos:null
+    };
+    cards.push(card); cardById[item.id] = card; activeMeshes.push(mesh);
+  }
+  const vaultCards = cards.filter(c => c.item.ignored > 0);
+  for (let i=0;i<vaultCards.length;i++){
+    const vc=vaultCards[i];
+    vc.vaultT = vaultCards.length===1?0:(i/(vaultCards.length-1)-.5); vc.vaultCol=i%2; vc.vaultRow=Math.floor(i/2);
+    // Vault sphere: two staggered latitude rows (6 + 5), evenly spaced all the way round.
+    const vRow = i % 2, vSlot = Math.floor(i / 2), vCount = vRow ? 5 : 6;
+    const vLat = (vRow ? -24 : 24) * Math.PI / 180, vLon = vSlot * (Math.PI * 2 / vCount) + (vRow ? (Math.PI * 2 / vCount) / 2 : 0) + Math.PI / 8;
+    vc.vaultLocalPos = new THREE.Vector3(9.2 * Math.cos(vLat) * Math.sin(vLon), 9.2 * Math.sin(vLat), 9.2 * Math.cos(vLat) * Math.cos(vLon));
+  }
+  const badgeRects = vaultCards.map(() => ({ x:0, y:0, hw:0, hh:0 }));
+  for (const card of vaultCards) {
+    const b = document.createElement('div'); b.className='crime-badge';
+    const em = document.createElement('em'); em.textContent='Crime level · ';
+    const val = document.createElement('span'); val.textContent=card.item.ignored+'% ignored';
+    b.append(em,val); $('ui').append(b); badges.set(card.item.id,b);
+  }
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => {
+      for (let i=0;i<cards.length;i++){ paintPoster(cards[i].ctx,cards[i].item); cards[i].tex.needsUpdate=true; }
+    });
+  }
+
+  // Camera & interaction state. The camera never tilts: it sits at a fixed
+  // slight elevation; left/right rotates the ring, up/down only moves distance.
+  let ringRot = 0, targetRingRot = 0, dist = 19.5, targetDist = dist; // ringRot = globe yaw
+  let globePitch = 0, targetGlobePitch = 0, pitchVel = 0;
+  const PITCH_MAX = 65 * Math.PI / 180;
+  const globeEuler = new THREE.Euler(0, 0, 0, 'YXZ'), globeQuat = new THREE.Quaternion();
+  let velRot = 0, velPitch = 0, velDist = 0;
+  let gestureStartTargetDist = 0;
+  let panelFocus = false; // true = camera flown to the selected card; first spin/zoom releases it
+  let gemMix = 0; // 0 = mood blob colours, 1 = vault gem (gold/pearl), eased on view switch
+  let baseDist = 19.5, distMin = 15.5, distMax = 27, compY = .55, posterScaleBase = 1;
+  let spread = 1, mobile = false, panelShiftX = 0, panelShiftY = 0;
+  let introActive = !reduced.matches, introElapsed = 0;
+  let lastInputAt = performance.now(), autoBlend = 0, lastMoveT = 0;
+  const keysHeld = new Set();
+  let splash = 0, pointerStrength = 0, pointerTargetStrength = 0;
+  const pointerNdc = new THREE.Vector2(0,0), pointerSmooth = new THREE.Vector2(0,0);
+  let pointerInside = false, frameNo = 0;
+  const pointers = new Map();
+  let dragging = false, dragged = false, lastX=0, lastY=0, downX=0, downY=0, pinchDist=0;
+  let dragAxis = null, pinching = false, pinchMoved = false, pinchStartDist = 0, pinchStartTargetDist = 0;
+  let hoveredId = null, pointerMoved = false;
+  const raycaster = new THREE.Raycaster(), pickVec = new THREE.Vector2(), hits = [];
+  const desiredCam = new THREE.Vector3(), desiredLook = new THREE.Vector3(0,.55,0), camLook = new THREE.Vector3(0,.55,0);
+  const scratch = new THREE.Vector3(), scratch2 = new THREE.Vector3(), rightVec = new THREE.Vector3();
+  const camDirVec = new THREE.Vector3(0, .184, .983).normalize(); // fixed ~11 deg elevation, never changes
+  const upVec = new THREE.Vector3(0,1,0);
+  const blobReaction = new THREE.Color('#5b8cff');
+  const gemA = new THREE.Color('#ffc94d'), gemB = new THREE.Color('#fff0d9'),
+        gemGlint = new THREE.Color('#fffbe8'), gemDeep = new THREE.Color('#ffb35c'), gemHalo = new THREE.Color('#ffd98a');
+  let elapsed = 0, lastFrame = performance.now(), raf = 0, paused = false, slowFrames = 0;
+
+  function skipIntro(){ if(introActive){ introActive=false; introElapsed=2; } }
+  function setPixelRatio(v){
+    pixelRatio=v; renderer.setPixelRatio(v);
+  }
+  function updateLayout(){
+    const w=window.innerWidth, h=window.innerHeight, aspect=w/h;
+    mobile = w<=720;
+    spread = Math.min(1, Math.max(.55, aspect * 1.18));
+    const zoomRatio = targetDist / baseDist;
+    baseDist = aspect >= 1.1 ? 23 : (aspect >= .75 ? 28 : 34);
+    distMin = baseDist * .80; distMax = baseDist * 1.38;
+    targetDist = Math.min(distMax, Math.max(distMin, baseDist * zoomRatio));
+    if (dist < distMin) dist = distMin;
+    compY = mobile ? 1.05 : 1.0;
+    posterScaleBase = mobile ? .82 : 1.36;
+    blobGroup.position.set(0, compY, 0);
+    for (const c of cards){ const l=c.localPos, m=3.0/Math.max(1,l.length()); c.introStart.set(l.x*m, compY + l.y*m*.55, l.z*m); }
+    renderer.setSize(w,h,false); camera.aspect=aspect; camera.updateProjectionMatrix();
+    panelShiftX = mobile ? 0 : 190;
+    panelShiftY = mobile ? (h*.14) : 0;
+  }
+  updateLayout(); window.addEventListener('resize', updateLayout);
+
+  const pickIndex = new Int8Array(DATA.length); pickIndex.fill(-1);
+  let pickCount = 0;
+  const SIN_TILT = Math.sin(.10), COS_TILT = Math.cos(.10);
+  function computeTargets(){
+    const isVault = state.view === 'vault';
+    for (let i=0;i<cards.length;i++){
+      const c = cards[i], r = state.reactions[c.item.id], p = pickIndex[i];
+      let op = 1, scaleMult = 1, yaw = 0, haze = 0;
+      const bob = Math.sin(elapsed*c.bobSpeed+c.bobPhase)*.045;
+      // Globe: rotate the poster's sphere-local position by (yaw, pitch), then
+      // squash Y in world space so the globe reads as a wide oval that fits the
+      // band between header and search pill at any tilt.
+      scratch.copy(isVault && c.item.ignored > 0 && c.vaultLocalPos ? c.vaultLocalPos : c.localPos).multiplyScalar(spread).applyQuaternion(globeQuat);
+      scratch2.copy(scratch);
+      const localLen = Math.max(.001, scratch2.length());
+      c.targetPos.set(scratch.x, compY + scratch.y * .55 + bob, scratch.z);
+      const aHoriz = Math.atan2(scratch2.x, scratch2.z);
+      yaw = aHoriz * .30; // upright, turned partly toward the camera at any tilt
+      haze = (1 - scratch2.z / localLen) / 2; // 0 front -> 1 back
+      op = 1 - haze * .36;
+      if (isVault) {
+        // Same revolving-sphere path as Galaxy (shared globeQuat above), with the
+        // vault's own two staggered latitude rows and somewhat larger posters.
+        if (c.item.ignored > 0) scaleMult = 1.14;
+        else op = 0;
+      } else if (p >= 0) {
+        const aa = (p - 2) * .34, rr = 7.9 * spread;
+        c.targetPos.set(Math.sin(aa) * rr, compY + .95 - Math.abs(p - 2) * .22 + bob, Math.cos(aa) * rr * .94);
+        yaw = aa * .55; haze = 0; op = 1; scaleMult = 1.05;
+      } else if (pickCount) {
+        c.targetPos.x *= 1.18; c.targetPos.z *= 1.18;
+        c.targetPos.y = compY + (c.targetPos.y - compY) * 1.12;
+        op *= .26;
+      }
+      if (r === 'love') { scaleMult *= 1.06; op = Math.max(op, .96); haze *= .4; }
+      else if (r === 'seen') op *= .48;
+      else if (r === 'not') op = 0;
+      if (state.selected === c.item.id) { op = 1; haze = 0; scaleMult *= 1.06; }
+      c.targetYaw = yaw; c.targetOpacity = Math.max(0, Math.min(1, op));
+      c.targetScale = scaleMult; c.haze = haze;
+    }
+  }
+  function updateBlobReaction(){
+    let loves=0,nots=0,seen=0;
+    for (const k in state.reactions){ const v=state.reactions[k]; if(v==='love')loves++; else if(v==='not')nots++; else if(v==='seen')seen++; }
+    if (loves>nots && loves>seen) blobReaction.set('#ff86b8');
+    else if (nots>=loves && nots>seen) blobReaction.set('#a5bcff');
+    else if (seen>loves && seen>nots) blobReaction.set('#ffc94d');
+    else blobReaction.set('#5b8cff');
+  }
+  function syncSceneState(){
+    pickIndex.fill(-1); pickCount = state.picks.length;
+    for (let i=0;i<pickCount;i++){ const c=cardById[state.picks[i]]; if(c)pickIndex[c.index]=i; }
+    computeTargets(); rebuildActiveMeshes();
+    for (const b of badges.values()) b.style.display='none';
+    if (state.view==='vault') for (const b of badges.values()) b.style.display='flex';
+    updateBlobReaction();
+  }
+  function rebuildActiveMeshes(){
+    activeMeshes.length=0;
+    for (let i=0;i<cards.length;i++) if(cards[i].targetOpacity>.02) activeMeshes.push(cards[i].mesh);
+  }
+  sceneAPI = {
+    select(){
+      panelFocus = true;
+      // Turn the globe the short way so the opened poster faces the camera unobstructed.
+      const c = cardById[state.selected]; if(!c) return;
+      const p = c.mesh.position;
+      targetRingRot = ringRot - Math.atan2(p.x, p.z*Math.cos(globePitch) - p.y*Math.sin(globePitch));
+      targetGlobePitch = 0; velRot = 0; velPitch = 0;
+    },
+    clearSelection(){ panelFocus = false; lastInputAt = performance.now(); },
+    setView(){ syncSceneState(); },
+    applyPicks(){ splash=1; syncSceneState(); },
+    syncReactions(){ updateBlobReaction(); syncSceneState(); }
+  };
+  syncSceneState();
+
+  function updatePointer(e){
+    pointerNdc.x=(e.clientX/window.innerWidth)*2-1;
+    pointerNdc.y=-(e.clientY/window.innerHeight)*2+1;
+    pointerMoved=true; pointerInside=true;
+    pointerTargetStrength=Math.max(0,1-pointerNdc.length()*.75);
+  }
+  function pickAt(){
+    raycaster.setFromCamera(pickVec.copy(pointerNdc),camera);
+    hits.length=0; raycaster.intersectObjects(activeMeshes,false,hits);
+    for(let i=0;i<hits.length;i++){
+      const c=cardById[hits[i].object.userData.id];
+      if(c&&c.targetOpacity>.3&&c.op>.25) return c.item.id;
+    }
+    return null;
+  }
+  function clampDist(v){ return Math.min(distMax, Math.max(distMin, v)); }
+  function isTextFocused(){
+    const a = document.activeElement;
+    return !!(a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable));
+  }
+  function noteInput(){ lastInputAt = performance.now(); autoBlend = 0; }
+  function releasePanelFocus(){ if(state.selected) panelFocus = false; }
+  function panelCanScroll(down){
+    return detailEl.scrollHeight > detailEl.clientHeight + 1 &&
+      (down ? detailEl.scrollTop < detailEl.scrollHeight - detailEl.clientHeight - 1 : detailEl.scrollTop > 0);
+  }
+  stage.addEventListener('pointerdown', e=>{
+    skipIntro(); noteInput();
+    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY}); updatePointer(e);
+    if(pointers.size===1){
+      dragging=true; dragged=false; pinching=false; pinchMoved=false; dragAxis=null;
+      downX=lastX=e.clientX; downY=lastY=e.clientY; lastMoveT=e.timeStamp||performance.now();
+      velRot=0; velPitch=0; velDist=0; stage.classList.add('grabbing');
+      try { stage.setPointerCapture(e.pointerId); } catch(_){}
+    } else if(pointers.size===2){
+      const pts=Array.from(pointers.values());
+      pinchDist=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
+      pinchStartDist=pinchDist; pinchStartTargetDist=targetDist;
+      pinching=true; pinchMoved=true; dragging=false; dragged=true; dragAxis=null; velRot=0; velPitch=0; velDist=0;
+    }
+  });
+  stage.addEventListener('pointermove', e=>{
+    updatePointer(e);
+    if(pointers.has(e.pointerId)) pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(pointers.size===2 && pinching){
+      const pts=Array.from(pointers.values()); const d=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
+      targetDist=clampDist(pinchStartTargetDist-(d-pinchStartDist)*.045*(baseDist/19.5));
+      releasePanelFocus(); noteInput(); dragged=true; return;
+    }
+    if(!dragging) return;
+    const dx=e.clientX-lastX, dy=e.clientY-lastY; lastX=e.clientX; lastY=e.clientY;
+    const totalX=e.clientX-downX, totalY=e.clientY-downY;
+    if(Math.hypot(totalX,totalY)>7) dragged=true;
+    // Spin the globe with the fingers, both axes at once (no dominant-axis lock):
+    // drag right -> front moves right (yaw+); drag down -> front moves down (pitch+).
+    {
+      const dtEv = Math.max(.008, ((e.timeStamp||performance.now()) - lastMoveT) / 1000);
+      const dYaw = dx * .0052, dPitch = dy * .0052;
+      targetRingRot += dYaw;
+      targetGlobePitch = Math.max(-PITCH_MAX, Math.min(PITCH_MAX, targetGlobePitch + dPitch));
+      velRot = velRot*.65 + Math.max(-3.5, Math.min(3.5, dYaw/dtEv))*.35;
+      velPitch = velPitch*.65 + Math.max(-3, Math.min(3, dPitch/dtEv))*.35;
+      releasePanelFocus(); noteInput();
+    }
+    lastMoveT = e.timeStamp || performance.now();
+  });
+  function endPointer(e,cancelled){
+    pointers.delete(e.pointerId);
+    if(pointers.size<2){ pinching=false; pinchDist=0; }
+    if(pointers.size===0){
+      stage.classList.remove('grabbing');
+      const wasDragged=dragged, wasPinch=pinchMoved;
+      dragging=false; dragged=false; dragAxis=null; pinching=false; pinchMoved=false;
+      hoveredId=null; stage.classList.remove('pointing');
+      if(!wasDragged && !wasPinch && !cancelled){
+        updatePointer(e); scene.updateMatrixWorld();
+        const id=pickAt();
+        if(id) openDetail(id); else if(state.selected) closeDetail();
+      }
+    } else {
+      // One finger remains after a pinch: require a fresh touch before dragging again.
+      dragging=false; dragAxis=null; dragged=true;
+      const p=pointers.values().next().value; if(p){ lastX=p.x; lastY=p.y; }
+    }
+  }
+  stage.addEventListener('pointerup',e=>endPointer(e,false));
+  stage.addEventListener('pointercancel',e=>endPointer(e,true));
+  stage.addEventListener('pointerleave',()=>{pointerInside=false;pointerTargetStrength=0;hoveredId=null;stage.classList.remove('pointing');});
+  stage.addEventListener('wheel', e=>{
+    e.preventDefault(); skipIntro(); // always: no page zoom, no browser swipe-back over the scene
+    // Works with the detail panel open too (wheel over the panel itself never reaches here).
+    const mult = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? window.innerHeight : 1);
+    const dx = e.deltaX * mult, dy = e.deltaY * mult;
+    if(e.ctrlKey){
+      // Trackpad pinch (Chrome/Firefox send ctrl+wheel): deltaY<0 = fingers apart = zoom in.
+      const dDist = dy * .012 * (baseDist/19.5); targetDist = clampDist(targetDist + dDist);
+      velDist = 0;
+    } else {
+      // Two-finger swipe, macOS natural scrolling: the front surface moves by (-dx, -dy)
+      // on screen. Yaw+ moves the front right, pitch+ moves it down, hence the signs.
+      const dYaw = -dx * .0022, dPitch = -dy * .0022;
+      targetRingRot += dYaw;
+      targetGlobePitch = Math.max(-PITCH_MAX, Math.min(PITCH_MAX, targetGlobePitch + dPitch));
+      // macOS already sends momentum as wheel events; adding our own would double it.
+      velRot = 0; velPitch = 0;
+    }
+    releasePanelFocus(); noteInput();
+  },{passive:false});
+  // Safari trackpad pinch: gesturestart/gesturechange/gestureend, scale>1 = fingers apart.
+  stage.addEventListener('gesturestart', e=>{
+    e.preventDefault(); skipIntro();
+    gestureStartTargetDist = targetDist; velDist = 0; noteInput();
+  },{passive:false});
+  stage.addEventListener('gesturechange', e=>{
+    e.preventDefault();
+    if(e.scale > 0) targetDist = clampDist(gestureStartTargetDist / e.scale);
+    releasePanelFocus(); noteInput();
+  },{passive:false});
+  stage.addEventListener('gestureend', e=>{ e.preventDefault(); },{passive:false});
+  stage.addEventListener('touchmove', e=>{ if(e.cancelable) e.preventDefault(); },{passive:false});
+  // Arrow keys: Up/Down zoom, Left/Right rotate. Smooth while held (see frame()).
+  const ARROW_KEYS = ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','+','=','-','_'];
+  document.addEventListener('keydown', e=>{
+    if(!ARROW_KEYS.includes(e.key)) return;
+    if(isTextFocused()) return; // never move the scene while typing
+    // With the panel open, Up/Down still scroll the panel itself when focus is
+    // inside it and it can scroll that way; otherwise arrows spin (even with a
+    // panel button focused - buttons don't use arrow keys).
+    if(state.selected && detailEl.contains(document.activeElement) &&
+       (e.key === 'ArrowDown' && panelCanScroll(true) || e.key === 'ArrowUp' && panelCanScroll(false))) return;
+    e.preventDefault(); skipIntro(); releasePanelFocus(); noteInput();
+    if(!keysHeld.has(e.key)){ keysHeld.add(e.key); if(e.key==='ArrowLeft'||e.key==='ArrowRight') velRot=0; if(e.key==='ArrowUp'||e.key==='ArrowDown') velPitch=0; }
+  });
+  document.addEventListener('keyup', e=>{
+    if(keysHeld.delete(e.key)){ noteInput(); if(reduced.matches){ velRot=0; velPitch=0; velDist=0; } }
+  });
+  window.addEventListener('blur', ()=>keysHeld.clear());
+
+  function frame(now){
+    if(paused) return;
+    raf=requestAnimationFrame(frame);
+    const realDt=Math.min(.25,Math.max(0,(now-lastFrame)/1000));
+    const dt=Math.min(.05,realDt);
+    lastFrame=now;
+    if(realDt>.022&&pixelRatio>1){ if(++slowFrames>45){ slowFrames=0; setPixelRatio(Math.max(1,pixelRatio-.25)); } }
+    else slowFrames=Math.max(0,slowFrames-1);
+    const motion=reduced.matches?.12:1;
+    elapsed+=dt*motion;
+    let introMix=1;
+    if(introActive){ introElapsed+=realDt; const p=Math.min(1,introElapsed/1.4); introMix=1-Math.pow(1-p,3); if(p>=1)introActive=false; }
+
+    // --- Controls: spin the globe with keys/drag/wheel, springy pitch, inertia ---
+    const nowMs = performance.now();
+    const panelOpen = !!state.selected;
+    const keysActive = !isTextFocused() && keysHeld.size > 0;
+    { // same input handling open or closed; auto-spin / tilt-return below stay off while open
+      if(keysActive){
+        // Left: front moves left (yaw-). Up: front moves up (pitch-). '+' zooms in.
+        const wantRotVel = ((keysHeld.has('ArrowRight')?1:0) - (keysHeld.has('ArrowLeft')?1:0)) * 1.5;
+        let wantPitchVel = ((keysHeld.has('ArrowDown')?1:0) - (keysHeld.has('ArrowUp')?1:0)) * 1.1;
+        if(wantPitchVel !== 0 && panelOpen && detailEl.contains(document.activeElement)){
+          if(keysHeld.has('ArrowDown') && panelCanScroll(true)) wantPitchVel -= 1.1;
+          if(keysHeld.has('ArrowUp') && panelCanScroll(false)) wantPitchVel += 1.1;
+        }
+        const zoomKey = keysHeld.has('+') || keysHeld.has('='), outKey = keysHeld.has('-') || keysHeld.has('_');
+        const wantDistVel = ((outKey?1:0) - (zoomKey?1:0)) * 6.5 * (baseDist/19.5);
+        const kk = 1 - Math.exp(-8 * realDt);
+        velRot += (wantRotVel - velRot) * kk;
+        velPitch += (wantPitchVel - velPitch) * kk;
+        velDist += (wantDistVel - velDist) * kk;
+        targetRingRot += velRot * realDt;
+        targetGlobePitch = Math.max(-PITCH_MAX, Math.min(PITCH_MAX, targetGlobePitch + velPitch * realDt));
+        targetDist = clampDist(targetDist + velDist * realDt);
+      } else if(!dragging && !pinching && nowMs - lastInputAt > 120){
+        // Inertia after a drag / wheel burst, then it dies away.
+        targetRingRot += velRot * realDt;
+        targetGlobePitch = Math.max(-PITCH_MAX, Math.min(PITCH_MAX, targetGlobePitch + velPitch * realDt));
+        targetDist = clampDist(targetDist + velDist * realDt);
+        const decay = Math.exp(-2.4 * realDt); velRot *= decay; velPitch *= decay; velDist *= decay;
+        if(Math.abs(velRot) < .003) velRot = 0;
+        if(Math.abs(velPitch) < .003) velPitch = 0;
+        if(Math.abs(velDist) < .02) velDist = 0;
+      }
+      // After ~3s idle: ease the tilt back to rest and resume the slow spin.
+      const idle = !dragging && !pinching && !keysActive && (nowMs - lastInputAt > 3000);
+      if(idle && !panelOpen) targetGlobePitch += (0 - targetGlobePitch) * (1 - Math.exp(-1.1 * realDt));
+      const canAuto = !reduced.matches && !hoveredId && idle && !panelOpen;
+      autoBlend += ((canAuto ? 1 : 0) - autoBlend) * (1 - Math.exp(-(canAuto ? 1.1 : 6) * realDt));
+      if(autoBlend > .001) targetRingRot += .07 * autoBlend * realDt;
+    }
+    ringRot += (targetRingRot - ringRot) * (1 - Math.exp(-9 * realDt));
+    dist += (targetDist - dist) * (1 - Math.exp(-6.5 * realDt));
+    // Springy pitch (slight overshoot), clamped so the globe never flips.
+    const pdt = Math.min(realDt, .033);
+    pitchVel += ((targetGlobePitch - globePitch) * 120 - pitchVel * 22) * pdt;
+    globePitch += pitchVel * pdt;
+    if(globePitch > PITCH_MAX){ globePitch = PITCH_MAX; pitchVel = 0; }
+    if(globePitch < -PITCH_MAX){ globePitch = -PITCH_MAX; pitchVel = 0; }
+    globeQuat.setFromEuler(globeEuler.set(globePitch, ringRot, 0));
+
+    // --- Fixed-elevation camera; zoom is distance only. ---
+    const viewDist = dist + (1 - introMix) * 7;
+    desiredLook.set(0, compY - (mobile ? .5 : 1.0), 0); // look slightly below centre so the globe sits up, clear of the search pill
+    let camDist = viewDist;
+    if(panelOpen && panelFocus && cardById[state.selected] && cardById[state.selected].mesh.position.z > -3){
+      // Just opened: fly to the selected card (unchanged behaviour).
+      desiredLook.copy(cardById[state.selected].mesh.position);
+      if(!mobile) desiredLook.x += 1.55; else desiredLook.y -= 1.15;
+      camDist = (mobile ? 15 : 11) * (baseDist/19.5);
+    } else if(panelOpen){
+      // User spun/zoomed: camera eases (via the lerp below) to the normal globe
+      // view centred in the free area - left of the panel (desktop) / above the sheet (mobile).
+      if(mobile){ desiredLook.y -= 5.2; camDist = viewDist * 1.05; }
+      else { desiredLook.x += 4.4 * (baseDist/23); camDist = viewDist * 1.12; }
+    }
+    desiredCam.copy(desiredLook).addScaledVector(camDirVec, camDist);
+    const kCam=1-Math.exp(-(reduced.matches?18:7.5)*realDt);
+    camera.position.lerp(desiredCam,kCam); camLook.lerp(desiredLook,kCam); camera.lookAt(camLook);
+
+    sky.material.uniforms.uTime.value=elapsed;
+    splash*=Math.exp(-1.9*dt); if(splash<.001)splash=0;
+    pointerStrength+=(pointerTargetStrength-pointerStrength)*(1-Math.exp(-4*dt));
+    pointerSmooth.x+=(pointerNdc.x-pointerSmooth.x)*(1-Math.exp(-5*dt));
+    pointerSmooth.y+=(pointerNdc.y-pointerSmooth.y)*(1-Math.exp(-5*dt));
+    blobUniforms.uTime.value=elapsed; blobUniforms.uSplash.value=splash;
+    blobUniforms.uPointer.value=pointerInside?pointerStrength:0;
+    blobUniforms.uPointerDir.value.copy(pointerSmooth);
+    // Mood palette -> shader uniforms (preallocated moodCur arrays, no allocation).
+    blobUniforms.uBlue.value.setRGB(moodCur.blobA[0], moodCur.blobA[1], moodCur.blobA[2]);
+    blobUniforms.uPink.value.setRGB(moodCur.blobB[0], moodCur.blobB[1], moodCur.blobB[2]);
+    blobUniforms.uYellow.value.setRGB(moodCur.glint[0], moodCur.glint[1], moodCur.glint[2]);
+    blobUniforms.uDeep.value.setRGB(moodCur.deep[0], moodCur.deep[1], moodCur.deep[2]);
+    blobUniforms.uAmp.value = reduced.matches ? 1 : moodCur.blobAmp;
+    blobUniforms.uFlowSpeed.value = reduced.matches ? 1 : moodCur.blobSpeed;
+    sky.material.uniforms.uSkyTop.value.setRGB(moodCur.skyTop[0], moodCur.skyTop[1], moodCur.skyTop[2]);
+    sky.material.uniforms.uSkyBot.value.setRGB(moodCur.skyBot[0], moodCur.skyBot[1], moodCur.skyBot[2]);
+    sky.material.uniforms.uCloud.value.setRGB(moodCur.cloud[0], moodCur.cloud[1], moodCur.cloud[2]);
+    sky.material.uniforms.uSun.value.setRGB(moodCur.sun[0], moodCur.sun[1], moodCur.sun[2]);
+    sky.material.uniforms.uSunI.value = moodCur.sunI;
+    halo.material.color.setRGB(moodCur.haze[0], moodCur.haze[1], moodCur.haze[2]);
+    gemMix += (((state.view === 'vault') ? 1 : 0) - gemMix) * (1 - Math.exp(-3 * realDt));
+    if (gemMix > 0.001) {
+      blobUniforms.uBlue.value.lerp(gemA, gemMix);
+      blobUniforms.uPink.value.lerp(gemB, gemMix);
+      blobUniforms.uYellow.value.lerp(gemGlint, gemMix);
+      blobUniforms.uDeep.value.lerp(gemDeep, gemMix);
+      halo.material.color.lerp(gemHalo, gemMix);
+    }
+    blob.quaternion.copy(globeQuat); // blob surface pattern turns with the globe
+    halo.material.opacity=.5+splash*.22;
+    const hs=9+splash*1.4; halo.scale.set(hs,hs,1);
+    for(let i=0;i<droplets.length;i++){
+      const d=droplets[i], a=d.az+elapsed*d.speed*motion;
+      d.mesh.position.set(Math.cos(a)*d.r,Math.sin(elapsed*.5+d.phase)*.35+Math.sin(a*1.4)*.18,Math.sin(a)*d.r);
+      d.mesh.rotation.y=elapsed*.3;
+    }
+    for(let i=0;i<dustLayers.length;i++){
+      dustLayers[i].points.material.color.setRGB(moodCur.particle[0], moodCur.particle[1], moodCur.particle[2]);
+      dustLayers[i].points.rotation.y += dustLayers[i].speed * dt * motion * (reduced.matches ? 1 : moodCur.drift);
+    }
+
+    computeTargets();
+    const kPos=1-Math.exp(-5.5*realDt), kVis=1-Math.exp(-6*realDt), kHover=1-Math.exp(-11*realDt);
+    const selectedId=state.selected, isVault=state.view==='vault';
+    for(let i=0;i<cards.length;i++){
+      const c=cards[i];
+      let introEase = 1;
+      if(introActive){
+        const lp = Math.min(1, Math.max(0, (introElapsed - (i % 6) * .05) / 1.05));
+        introEase = 1 - Math.pow(1 - lp, 3);
+        c.mesh.position.lerpVectors(c.introStart, c.targetPos, introEase);
+      } else {
+        c.mesh.position.lerp(c.targetPos, kPos);
+      }
+      c.op += (c.targetOpacity - c.op) * kVis;
+      const isHovered = hoveredId===c.item.id && c.targetOpacity>.16;
+      c.hover += ((isHovered?1:0) - c.hover) * kHover;
+      const ts = posterScaleBase * c.targetScale * (.35 + .65 * introEase) * (1 + c.hover * .08);
+      c.scale += (ts - c.scale) * kHover;
+      c.mesh.scale.setScalar(Math.max(.001, c.scale));
+      c.mesh.visible = c.op > .01;
+      // Turn toward the camera (fully when hovered so it can be read), gentle sway otherwise.
+      const yaw = c.targetYaw * (1 - c.hover * .85) + Math.sin(elapsed*.4+c.bobPhase)*.02*(1-c.hover) + (isHovered ? pointerSmooth.x*.10*c.hover : 0);
+      c.mesh.rotation.set(isHovered ? -pointerSmooth.y*.08*c.hover : 0, yaw, Math.sin(elapsed*.35+c.bobPhase)*.015);
+      c.material.opacity = c.op;
+      // Gentle pale haze only for back posters; front posters keep exact white tint.
+      const rr = state.reactions[c.item.id];
+      const bright = 1 + c.haze*.30*(1-c.hover);
+      if(rr==='seen') c.material.color.setRGB(.78*bright, .83*bright, .95*bright);
+      else if(rr==='love') c.material.color.setRGB(1*bright, .97*bright, 1*bright);
+      else { const hz = c.haze * .65; c.material.color.setRGB(
+        bright * (1 - hz) + moodCur.haze[0] * bright * hz,
+        bright * (1 - hz) + moodCur.haze[1] * bright * hz,
+        bright * (1 - hz) + moodCur.haze[2] * bright * hz); }
+      c.shadow.material.opacity = c.op * .38;
+    }
+    if(pointerMoved||(pointerInside&&(frameNo=(frameNo+1)%6)===0)){
+      pointerMoved=false;
+      if(!dragging&&pointerInside){ scene.updateMatrixWorld(); hoveredId=pickAt(); stage.classList.toggle('pointing',!!hoveredId); }
+      else { hoveredId=null; stage.classList.remove('pointing'); }
+    }
+    if(isVault&&!selectedId){
+      scratch2.set(0, compY, 0).project(camera);
+      const bcx=(scratch2.x*.5+.5)*window.innerWidth, bcy=(-scratch2.y*.5+.5)*window.innerHeight;
+      const tanHalf = Math.tan(camera.fov * Math.PI / 360);
+      for(let i=0;i<vaultCards.length;i++){ // poster screen rects, for badge-vs-poster overlap checks
+        const c=vaultCards[i], r=badgeRects[i];
+        scratch.copy(c.mesh.position).project(camera);
+        const dist = Math.max(1, camera.position.distanceTo(c.mesh.position));
+        r.hh = (cardH * .5 * c.scale) / (2 * dist * tanHalf) * window.innerHeight;
+        r.hw = r.hh * (cardW / cardH) * .92;
+        r.x = (scratch.x * .5 + .5) * window.innerWidth; r.y = (-scratch.y * .5 + .5) * window.innerHeight;
+      }
+      for(let i=0;i<vaultCards.length;i++){
+        const c=vaultCards[i], b=badges.get(c.item.id);
+        scratch.copy(c.mesh.position); scratch.y-=1.45*c.scale+(i%2?.15:.02); scratch.project(camera);
+        const px=(scratch.x*.5+.5)*window.innerWidth, py=(-scratch.y*.5+.5)*window.innerHeight;
+        const behindBlob = c.mesh.position.z < 0 && Math.hypot(px-bcx, py-bcy) < 150;
+        let overOther = false;
+        for(let j=0;j<vaultCards.length && !overOther;j++){
+          if(j === i) continue;
+          const o=vaultCards[j]; if(!o.mesh.visible || o.op < .2) continue;
+          const r=badgeRects[j];
+          if(Math.abs(px - r.x) < r.hw * .92 && Math.abs(py - r.y) < r.hh * .92) overOther = true;
+        }
+        const inUI = py > window.innerHeight * .86 || py < 84 || px < 70 || px > window.innerWidth - 70;
+        if(scratch.z>1||scratch.z<-1||!c.mesh.visible||c.op<.2||c.haze>.92||behindBlob||overOther||inUI){ b.style.display='none'; continue; }
+        b.style.display='flex';
+        b.style.opacity = (1 - c.haze * .8).toFixed(2); // legible at the front, faded at the back
+        b.style.transform='translate3d('+px.toFixed(1)+'px,'+py.toFixed(1)+'px,0) translateX(-50%)';
+      }
+    } else if(isVault){
+      for(const b of badges.values()) b.style.display='none'; // never leave stale badges floating while the panel is open
+    }
+    renderer.render(scene,camera);
+  }
+  raf=requestAnimationFrame(frame);
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){ paused=true; cancelAnimationFrame(raf); }
+    else if(paused){ paused=false; lastFrame=performance.now(); raf=requestAnimationFrame(frame); }
+  });
+}
+initScene();
+</script>
+</body>
+</html>
