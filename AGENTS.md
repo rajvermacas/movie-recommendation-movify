@@ -46,6 +46,21 @@ Making sure no worker sits waiting is your duty.
 - **Work in parallel.** Run independent tasks at the same time in the background. Start each dependent task as soon as what it needs is ready. Agree shared interfaces first so both sides can be built at once. Never let two workers edit the same files at once.
 - **Unblock quickly.** Check on running workers. If one is stuck, asks a question, or stops early, find the answer yourself and send it to the same session, or restart it with a clearer task. Ask the user only for decisions, access, or credentials that only they can give, and keep the other workers going meanwhile.
 
+### Answering a worker's question
+
+A worker that has a question ends its run with the question as its reply. Resume that same session with the answer; it keeps its full context.
+
+1. Start workers with JSON output so you have the ID: `--format json` for `opencode` (field `sessionID`), `--output-format json` for `agy` (field `conversation_id`).
+2. Read the final reply. A successful exit does not mean the task is done; it may be a question.
+3. Answer using the same model:
+
+```sh
+opencode run --format json --session "<sessionID>" -m "opencode-go/hy4-flash#high" "<answer>. Continue the task."
+agy --model gemini-helium-high --output-format json --conversation "<conversation_id>" -p "<answer>. Continue the task."
+```
+
+Always resume by ID, not with `--continue`, which picks the most recent session and may be the wrong worker. Repeat flags such as `--mode accept-edits` and the time limit when resuming.
+
 ### Review time limit
 
 DeepSeek tends to run for a very long time, so every code review gets a time limit, whichever model runs it. Put it in the prompt, and enforce it with a hard stop at 15 minutes (900 seconds):
