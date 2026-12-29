@@ -25,24 +25,36 @@ type Props = {
   onRetry: (text: string) => void;
 };
 
-function StepsBlock({ steps }: { steps: string[] }) {
+/** One line by default: the current step while working, a count afterwards. Click for the full list. */
+function StepsBlock({ steps, working = false }: { steps: string[]; working?: boolean }) {
   const [expanded, setExpanded] = useState(false);
-  if (steps.length === 0) return null;
+  if (steps.length === 0) return working ? <span className="steps-line">Thinking…</span> : null;
+
+  const groups: { label: string; count: number }[] = [];
+  for (const label of steps) {
+    const last = groups[groups.length - 1];
+    if (last?.label === label) last.count += 1;
+    else groups.push({ label, count: 1 });
+  }
 
   return (
     <div className="chat-steps">
       <button
         type="button"
-        className="steps-toggle"
+        className={working ? 'steps-line' : 'steps-toggle'}
         aria-expanded={expanded}
+        title={expanded ? 'Hide steps' : 'Show steps'}
         onClick={() => setExpanded((v) => !v)}
       >
-        {steps.length} {steps.length === 1 ? 'step' : 'steps'}
+        {working ? `${steps[steps.length - 1]}…` : `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`}
       </button>
       {expanded && (
         <ul>
-          {steps.map((s, idx) => (
-            <li key={`${idx}-${s}`}>{s}</li>
+          {groups.map((g, idx) => (
+            <li key={idx}>
+              {g.label}
+              {g.count > 1 && ` ×${g.count}`}
+            </li>
           ))}
         </ul>
       )}
@@ -188,17 +200,8 @@ export function ChatPanel({
             <div key={msg.id} className={`bubble ${msg.role}`}>
               {msg.role === 'assistant' && msg.working && (
                 <>
-                  {msg.steps.length > 0 && (
-                    <div className="chat-steps">
-                      <ul>
-                        {msg.steps.map((s, idx) => (
-                          <li key={`${idx}-${s}`}>{s}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
                   <div className="chat-working">
-                    <span>Movify is thinking…</span>
+                    <StepsBlock steps={msg.steps} working />
                     <button type="button" className="chat-stop" onClick={onStop}>
                       Stop
                     </button>
