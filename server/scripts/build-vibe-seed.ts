@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { generateText } from 'ai';
 import { createModel, getReasoningProviderOptions } from '../src/ai.ts';
 import { loadConfig } from '../src/config.ts';
 import { openDatabase } from '../src/db.ts';
@@ -119,6 +120,12 @@ async function main(): Promise<void> {
       return;
     }
   }
+  const suggestMode = process.argv.includes('--suggest');
+  if (suggestMode && namedVibes.length === 0) {
+    namedVibes.push(
+      ...(['masala', 'hypnotic', 'mind-blowing', 'winter', 'retro-80s', 'cosy-rainy-day', 'love', 'neon-noir', 'party', 'deep-sea'] as VibeId[]),
+    );
+  }
   const namedSet = new Set<VibeId>(namedVibes);
   const startSize = entries.size;
   const runCap = namedVibes.length > 0 ? startSize + 250 : Math.max(MAX_UNIQUE, entries.size);
@@ -160,6 +167,85 @@ async function main(): Promise<void> {
   };
 
   let suggestionCalls = 0;
+  if (suggestMode) {
+    // Segmented model suggestions: different languages/decades/types per
+    // call, each verified against TMDB by exact title + year.
+    const segmentsFor = (vibe: VibeId): string[] =>
+      vibe === 'masala'
+        ? [
+            'Hindi mass entertainers (1970s-2000s Bollywood action/comedy/melodrama)',
+            'Tamil mass entertainers (Rajinikanth/Vijay/ mass action films)',
+            'Telugu mass entertainers (action/comedy/melodrama blockbusters)',
+            'classic Hindi films (1950s-1990s popular cinema)',
+            'Indian series (Hindi/Tamil/Telugu streaming series)',
+            'worldwide larger-than-life action entertainers',
+          ]
+        : [
+            'Hindi films',
+            'Tamil and Telugu films',
+            'Korean and Japanese films',
+            'European films',
+            'English-language films',
+            'series from around the world',
+          ];
+    type SegTask = { vibe: VibeId; segment: string };
+    const tasks: SegTask[] = [];
+    for (const vibe of targetVibes) for (const segment of segmentsFor(vibe)) tasks.push({ vibe, segment });
+    const runSegment = async (task: SegTask) => {
+      if (stoppedForRateLimit) return;
+      try {
+        suggestionCalls += 1;
+        const entry = VIBES.find((v) => v.id === task.vibe)!;
+        const model = createModel(config, `vibe-topup:${task.vibe}`);
+        const generation = generateText({
+          model,
+          system: [
+            `Suggest 12 well-known ${task.segment} that strongly embody the vibe "${task.vibe}" (${entry.definition}).`,
+            'Reply with ONLY a JSON array: [{"title":"...","year":1999,"type":"movie"}]. Never include spoiler information.',
+          ].join('\n'),
+          prompt: `Vibe: ${task.vibe}. Segment: ${task.segment}. List 12 titles.`,
+          maxOutputTokens: 2000,
+          providerOptions: { ...reasoning, openai: { ...reasoning.openai, reasoningEffort: 'low' as const } },
+        });
+        generation.catch(() => {});
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const timeout = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('segment suggestions timed out')), 60_000);
+        });
+        let text: string;
+        try {
+          ({ text } = await Promise.race([generation, timeout]));
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+        const cleaned = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+        const parsed: unknown = JSON.parse(cleaned);
+        if (!Array.isArray(parsed)) return;
+        consecutiveRate = 0;
+        for (const s of parsed.slice(0, 14)) {
+          if (!s || typeof s !== 'object') continue;
+          const o = s as Record<string, unknown>;
+          if (typeof o.title !== 'string' || typeof o.year !== 'number' || (o.type !== 'movie' && o.type !== 'tv')) continue;
+          try {
+            const results = await tmdb.searchTitles(String(o.title), { type: 'multi', limit: 10 });
+            const exact = results
+              .filter((r) => fold(r.title) === fold(String(o.title)) && r.type === o.type && r.year === String(o.year))
+              .sort((a, b) => b.votes - a.votes);
+            if (exact[0]) addCard(exact[0], task.vibe);
+          } catch (err) {
+            if (noteError(err)) return;
+          }
+        }
+      } catch (err) {
+        noteError(err);
+      }
+    };
+    for (let i = 0; i < tasks.length; i += 4) {
+      await Promise.all(tasks.slice(i, i + 4).map(runSegment));
+      if (stoppedForRateLimit) break;
+    }
+    console.log(`suggest-mode candidates: ${candidates.size} unique, suggestion calls=${suggestionCalls}`);
+  } else {
   for (const vibeId of targetVibes) {
     if (stoppedForRateLimit) break;
     const vibeEntry = VIBES.find((v) => v.id === vibeId)!;
@@ -222,6 +308,7 @@ async function main(): Promise<void> {
       }
     }
     console.log(`candidates ${vibe}: ${candidates.size} unique so far`);
+  }
   }
   console.log(`candidates total: ${candidates.size}, stoppedForRateLimit=${stoppedForRateLimit}`);
 

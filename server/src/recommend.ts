@@ -75,6 +75,12 @@ export type RecommendCache = {
   inFlightSeeds: Map<string, Promise<CachedSeedBundle | null>>;
   inFlightPersons: Map<number, Promise<CachedPersonBundle | null>>;
   nowFn: () => number;
+  /**
+   * Memoised scored result, reused until the taste inputs change. Scoring
+   * over every loved seed's candidates is the hot path as the marked-title
+   * count grows; seed bundles themselves are already cached separately.
+   */
+  scoredMemo: { key: string; value: RecommendResult } | null;
 };
 
 export function createRecommendCache(db?: DatabaseSync, nowFn: () => number = Date.now): RecommendCache {
@@ -85,7 +91,36 @@ export function createRecommendCache(db?: DatabaseSync, nowFn: () => number = Da
     inFlightSeeds: new Map(),
     inFlightPersons: new Map(),
     nowFn,
+    scoredMemo: null,
   };
+}
+
+function scoredMemoKey(input: RecommendInput): string {
+  const parts: string[] = [];
+  for (const e of input.entries) parts.push(`${e.id}:${e.kind}:${e.titleRef ?? ''}:${e.createdAt}:${e.value.length}`);
+  parts.push(`x:${[...input.excludedRefs].sort().join(',')}`);
+  parts.push(`n:${[...input.excludedNames].sort().join(',')}`);
+  parts.push(`a:${[...(input.avoidedGenreIds ?? [])].sort((a, b) => a - b).join(',')}`);
+  parts.push(`l:${[...(input.explicitLanguages ?? [])].sort().join(',')}`);
+  parts.push(`g:${[...(input.explicitGenres ?? [])].sort((a, b) => a - b).join(',')}`);
+  parts.push(`k:${input.likesKidsAnimation ? 1 : 0}:${[...(input.likedChildrensFranchises ?? [])].sort().join(',')}`);
+  const aiPlan = input.aiPlanOverride !== undefined ? input.aiPlanOverride : input.aiPlanService?.getCached() ?? null;
+  if (aiPlan) {
+    try {
+      parts.push(`ai:${JSON.stringify(aiPlan)}`);
+    } catch {
+      parts.push('ai:?');
+    }
+  } else {
+    parts.push('ai:none');
+  }
+  if (input.extraCandidates) {
+    parts.push(`e:${input.extraCandidates.map((c) => `${c.type}:${c.id}`).join(',')}`);
+  }
+  const joined = parts.join('|');
+  let h = 5381;
+  for (let i = 0; i < joined.length; i++) h = ((h << 5) + h + joined.charCodeAt(i)) | 0;
+  return `${joined.length}-${(h >>> 0).toString(36)}`;
 }
 
 function setBounded<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
@@ -403,6 +438,12 @@ export async function computeRecommendations(input: RecommendInput): Promise<Rec
     };
   }
 
+  const memoKey = scoredMemoKey(input);
+  const memo = input.cache.scoredMemo;
+  if (memo && memo.key === memoKey) {
+    return { ...memo.value, fetchedSeedCount: 0, aiRefreshTriggered: false };
+  }
+
   let fetchedSeedCount = 0;
   const fetchOne = async (item: { ref: string; type: MediaType; id: number; title: string }) => {
     const wasCached = readSeedCache(input.cache, item.ref) !== null;
@@ -548,7 +589,7 @@ export async function computeRecommendations(input: RecommendInput): Promise<Rec
     extraCandidates: input.extraCandidates,
   });
 
-  return {
+  const result: RecommendResult = {
     lovedCount: lovedRefs.length,
     scoreResult,
     groups: scoreResult.groups,
@@ -559,6 +600,8 @@ export async function computeRecommendations(input: RecommendInput): Promise<Rec
     aiRefreshTriggered,
     fetchedSeedCount,
   };
+  input.cache.scoredMemo = { key: memoKey, value: result };
+  return result;
 }
 
 export function buildGalaxyAndVault(

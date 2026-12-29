@@ -651,6 +651,7 @@ describe('caching, incremental fetch, partial failure, home integration, and for
         cache,
       });
       assert.equal(r2.fetchedSeedCount, 0, 'warm call fetches 0 cached seeds');
+      assert.equal(r2.scoreResult, r1.scoreResult, 'unchanged taste reuses memoised scoring (no re-score)');
 
       fetchedIds.length = 0;
       const entries2 = [...entries1, tasteEntry('loved', 'Seed 3', 'movie:3')];
