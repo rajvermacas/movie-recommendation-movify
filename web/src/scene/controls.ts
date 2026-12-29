@@ -385,6 +385,8 @@ export class GlobeControls {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     this.deps.skipIntro();
     this.noteInput();
+    // A new first press means any pointer still remembered was never released.
+    if (e.isPrimary && this.pointers.size > 0) this.releaseAllPointers();
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this.updatePointer(e);
     if (this.pointers.size === 1) {
@@ -420,8 +422,38 @@ export class GlobeControls {
     }
   };
 
+  /**
+   * The browser can drop a release (let go outside the page, app switch,
+   * system gesture). Without this the globe stays grabbed and ignores posters.
+   */
+  private releaseAllPointers(): void {
+    const canvas = this.deps.canvas;
+    const ids = Array.from(this.pointers.keys());
+    this.pointers.clear();
+    this.dragging = false;
+    this.dragged = false;
+    this.pinching = false;
+    this.pinchMoved = false;
+    this.pinchDist = 0;
+    this.velRot = 0;
+    this.velPitch = 0;
+    canvas.classList.remove('grabbing');
+    for (const id of ids) {
+      if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+    }
+  }
+
+  private onVisibilityChange = (): void => {
+    if (document.hidden) this.releaseAllPointers();
+  };
+
+  private onLostCapture = (e: PointerEvent): void => this.endPointer(e, true);
+
   private onPointerMove = (e: PointerEvent): void => {
     this.updatePointer(e);
+    if (e.pointerType === 'mouse' && this.pointers.size > 0 && (e.buttons & 1) === 0) {
+      this.releaseAllPointers();
+    }
     if (this.pointers.has(e.pointerId)) {
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
@@ -605,6 +637,7 @@ export class GlobeControls {
   };
 
   private onBlur = (): void => {
+    this.releaseAllPointers();
     this.keysHeld.clear();
   };
 
@@ -614,6 +647,8 @@ export class GlobeControls {
     c.addEventListener('pointermove', this.onPointerMove);
     c.addEventListener('pointerup', this.onPointerUp);
     c.addEventListener('pointercancel', this.onPointerCancel);
+    c.addEventListener('lostpointercapture', this.onLostCapture);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     c.addEventListener('pointerleave', this.onPointerLeave);
     c.addEventListener('contextmenu', this.onContextMenu);
     c.addEventListener('wheel', this.onWheel, { passive: false });
@@ -633,6 +668,8 @@ export class GlobeControls {
     c.removeEventListener('pointermove', this.onPointerMove);
     c.removeEventListener('pointerup', this.onPointerUp);
     c.removeEventListener('pointercancel', this.onPointerCancel);
+    c.removeEventListener('lostpointercapture', this.onLostCapture);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     c.removeEventListener('pointerleave', this.onPointerLeave);
     c.removeEventListener('contextmenu', this.onContextMenu);
     c.removeEventListener('wheel', this.onWheel);
