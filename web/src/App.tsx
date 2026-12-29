@@ -1169,12 +1169,6 @@ export function App() {
           }
         />
 
-        <div className="corner-notes">
-          <div className="disclaimer">
-            This product uses the TMDB API but is not endorsed or certified by TMDB.
-          </div>
-        </div>
-
         <nav className="sr-titles" aria-label="All titles">
           <p>Jump to a title</p>
           <div>

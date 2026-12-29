@@ -18,6 +18,18 @@ export function computeFitDistance(
   return (fitRadius * h) / (tanHalf * limiting);
 }
 
+/**
+ * Camera distance while a side panel or the chat covers part of the screen.
+ * The resting zoom fits the globe into the free area; zooming in or out from
+ * there still reaches the full range.
+ */
+export function panelViewDistance(dist: number, m: LayoutMetrics, fitDist: number): number {
+  const fit = Math.max(m.baseDist, fitDist);
+  if (dist >= m.baseDist) return dist * (fit / m.baseDist);
+  const span = Math.max(0.001, m.baseDist - m.distMin);
+  return m.distMin + (dist - m.distMin) * ((fit - m.distMin) / span);
+}
+
 export function computeLayoutMetrics(
   w: number,
   hRaw: number,

@@ -160,6 +160,23 @@ export class GlobeControls {
     return Math.min(m.distMax, Math.max(m.distMin, v));
   }
 
+  /**
+   * An open card is shown from close up. Zooming starts from that view, not
+   * from the farther resting distance, so pinching in never moves away first.
+   */
+  private startZoom(): void {
+    if (!this.panelFocus || !this.deps.getSelectedKey()) return;
+    const m = this.deps.getMetrics();
+    const p = this.deps.camera.position;
+    const seen = this.clampDist(Math.hypot(p.x, p.y - m.compY, p.z));
+    if (seen < this.targetDist) {
+      this.targetDist = seen;
+      this.dist = seen;
+      this.distVel = 0;
+    }
+    this.releasePanelFocus();
+  }
+
   private isTextFocused(): boolean {
     const a = document.activeElement;
     return Boolean(
@@ -391,6 +408,7 @@ export class GlobeControls {
       const pts = Array.from(this.pointers.values());
       this.pinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
       this.pinchStartDist = this.pinchDist;
+      this.startZoom();
       this.pinchStartTargetDist = this.targetDist;
       this.pinching = true;
       this.pinchMoved = true;
@@ -498,6 +516,7 @@ export class GlobeControls {
     const dx = e.deltaX * mult;
     const dy = e.deltaY * mult;
     if (e.ctrlKey) {
+      this.startZoom();
       // Proportional, so a pinch feels the same near and far
       this.targetDist = this.clampDist(this.targetDist * Math.exp(dy * 0.006));
       this.velDist = 0;
@@ -521,6 +540,7 @@ export class GlobeControls {
   private onGestureStart = (e: Event): void => {
     e.preventDefault();
     this.deps.skipIntro();
+    this.startZoom();
     this.gestureStartTargetDist = this.targetDist;
     this.velDist = 0;
     this.noteInput();
@@ -560,6 +580,7 @@ export class GlobeControls {
     }
     e.preventDefault();
     this.deps.skipIntro();
+    if (!e.key.startsWith('Arrow')) this.startZoom();
     this.releasePanelFocus();
     this.noteInput();
     if (!this.keysHeld.has(e.key)) {

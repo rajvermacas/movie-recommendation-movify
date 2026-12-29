@@ -7,6 +7,7 @@ import {
   DOCK_INSET_MOBILE,
   HEADER_INSET,
   HEADER_INSET_MOBILE,
+  panelViewDistance,
 } from './layout';
 
 export class CameraRig {
@@ -104,15 +105,30 @@ export class CameraRig {
       }
     } else {
       // Fit the (isotropic) globe to the free area whenever a panel or the
-      // chat sheet is open; at rest the layout distance already fits it and
-      // the user's own zoom distance is preserved.
+      // chat sheet is open, while keeping the user's own zoom.
       if (panelOpen || chatOpen) {
-        camDist = Math.max(viewDist, fitDist);
+        camDist = panelViewDistance(viewDist, metrics, fitDist);
       }
-      const visW = 2 * camDist * tanHalfFov * (w / h);
-      const visH = 2 * camDist * tanHalfFov;
-      this.desiredLook.x = -(centreShiftX / w) * visW;
-      this.desiredLook.y = metrics.compY + (centreShiftY / h) * visH;
+      // Zooming in on an open card heads for its poster while that faces the
+      // viewer; spinning it away hands the view back to the globe centre.
+      let aimX = 0;
+      let aimY = metrics.compY;
+      let planeDist = camDist;
+      if (panelOpen && selectedCard) {
+        const pos = selectedCard.mesh.position;
+        const closeness =
+          (metrics.baseDist - dist) / Math.max(0.001, metrics.baseDist - metrics.distMin);
+        const mix =
+          THREE.MathUtils.smoothstep(closeness, 0, 0.6) * THREE.MathUtils.smoothstep(pos.z, 1, 5);
+        const dir = this.camDirVec;
+        aimX += (pos.x - (pos.z * dir.x) / dir.z) * mix;
+        aimY += (pos.y - (pos.z * dir.y) / dir.z - metrics.compY) * mix;
+        planeDist = Math.max(1, camDist - pos.z * mix);
+      }
+      const visH = 2 * planeDist * tanHalfFov;
+      const visW = visH * (w / h);
+      this.desiredLook.x = aimX - (centreShiftX / w) * visW;
+      this.desiredLook.y = aimY + (centreShiftY / h) * visH;
     }
 
     this.desiredCam.copy(this.desiredLook).addScaledVector(this.camDirVec, camDist);

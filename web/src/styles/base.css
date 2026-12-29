@@ -443,31 +443,6 @@ body.detail-open .bottom-dock:not(.chat-docked) {
   pointer-events: none;
 }
 
-.corner-notes {
-  position: fixed;
-  left: 24px;
-  bottom: 14px;
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  pointer-events: none;
-}
-
-.disclaimer {
-  font-size: 11px;
-  color: var(--ink-muted);
-  letter-spacing: 0.01em;
-  background: var(--glass);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 5px 12px;
-  box-shadow: 0 6px 18px rgba(20, 33, 61, 0.08);
-}
-
 /* "Added to Loved · Undo" notice near the prompt */
 .undo-notice {
   pointer-events: auto;
