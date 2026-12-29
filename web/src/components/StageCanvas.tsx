@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { StageTitle, TitleReactionState } from '../types';
 import { MovifyScene, hasWebGL } from '../scene/movifyScene';
 import type { SceneViewMode, VaultBadgePos } from '../scene/movifyScene';
-import type { SpinChargeUiState } from '../scene/types';
+import type { BallScreenInfo, SpinChargeUiState } from '../scene/types';
+import { MoodBall, type MoodBubbleDef } from './MoodBall';
 
 export type StageSceneApi = {
   resetSpinCharge: () => void;
+  pulse: (strength?: number) => void;
 };
 
 type Props = {
@@ -28,6 +30,11 @@ type Props = {
   onSelectTitle: (item: StageTitle) => void;
   onPrefetchTitle?: (item: StageTitle) => void;
   onBackgroundClick: () => void;
+  moodBubblesOpen?: boolean;
+  onMoodBallClick?: () => void;
+  onMoodSpinStart?: () => void;
+  onMoodPick?: (bubble: MoodBubbleDef) => void;
+  onMoodClose?: () => void;
   onWebGLUnavailable: () => void;
   getScrollContainer: () => HTMLElement | null;
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
@@ -53,6 +60,11 @@ export function StageCanvas({
   onSelectTitle,
   onPrefetchTitle,
   onBackgroundClick,
+  moodBubblesOpen = false,
+  onMoodBallClick,
+  onMoodSpinStart,
+  onMoodPick,
+  onMoodClose,
   onWebGLUnavailable,
   getScrollContainer,
   canvasRef,
@@ -68,6 +80,8 @@ export function StageCanvas({
     onSpinPrefetch,
     onSpinTrigger,
     onSceneApi,
+    onMoodBallClick,
+    onMoodSpinStart,
   });
   callbacksRef.current = {
     onSelectTitle,
@@ -79,6 +93,8 @@ export function StageCanvas({
     onSpinPrefetch,
     onSpinTrigger,
     onSceneApi,
+    onMoodBallClick,
+    onMoodSpinStart,
   };
 
   const latestStateRef = useRef({
@@ -93,6 +109,7 @@ export function StageCanvas({
     setChangeToken,
     setChangeKind,
     reactionKey,
+    moodBubblesOpen,
   });
   latestStateRef.current = {
     mode,
@@ -106,10 +123,12 @@ export function StageCanvas({
     setChangeToken,
     setChangeKind,
     reactionKey,
+    moodBubblesOpen,
   };
 
   const [badges, setBadges] = useState<VaultBadgePos[]>([]);
   const [spinUi, setSpinUi] = useState<SpinChargeUiState | null>(null);
+  const [ballScreen, setBallScreen] = useState<BallScreenInfo | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -131,13 +150,19 @@ export function StageCanvas({
         onSpinPrefetch: (view) => callbacksRef.current.onSpinPrefetch?.(view),
         onSpinTrigger: (view) => callbacksRef.current.onSpinTrigger?.(view),
         onSpinChargeUi: (state) => setSpinUi(state.visible ? state : null),
+        onBallScreen: (info) => setBallScreen(info),
+        onBallClick: () => callbacksRef.current.onMoodBallClick?.(),
+        onBallSpinStart: () => callbacksRef.current.onMoodSpinStart?.(),
       });
     } catch {
       callbacksRef.current.onWebGLUnavailable();
       return;
     }
     sceneRef.current = scene;
-    callbacksRef.current.onSceneApi?.({ resetSpinCharge: () => scene.resetSpinCharge() });
+    callbacksRef.current.onSceneApi?.({
+      resetSpinCharge: () => scene.resetSpinCharge(),
+      pulse: (strength) => scene.pulse(strength),
+    });
     scene.setState(latestStateRef.current);
 
     return () => {
@@ -160,8 +185,9 @@ export function StageCanvas({
       setChangeToken,
       setChangeKind,
       reactionKey,
+      moodBubblesOpen,
     });
-  }, [mode, titles, selectedKey, highlightKey, chatOpen, reactions, subsetFocusToken, waveSwapToken, setChangeToken, setChangeKind, reactionKey]);
+  }, [mode, titles, selectedKey, highlightKey, chatOpen, reactions, subsetFocusToken, waveSwapToken, setChangeToken, setChangeKind, reactionKey, moodBubblesOpen]);
 
   useEffect(() => {
     if (pulseToken > 0) {
@@ -176,6 +202,14 @@ export function StageCanvas({
         id="stage"
         tabIndex={-1}
         aria-label="Interactive 3D galaxy of movie and series posters"
+      />
+      <MoodBall
+        ball={ballScreen}
+        open={moodBubblesOpen}
+        cardOpen={Boolean(selectedKey)}
+        onToggle={() => onMoodBallClick?.()}
+        onClose={() => onMoodClose?.()}
+        onPick={(bubble) => onMoodPick?.(bubble)}
       />
       {spinUi?.visible && (
         <div

@@ -1,6 +1,7 @@
 import type { MoodName } from './types';
 import type { Theme } from './themes/engine';
 import { clamp, cssAlpha, cssRgb255 } from './themes/color';
+import { eraWeights } from './themes/era';
 
 export type MoodDef = {
   label: string;
@@ -57,8 +58,19 @@ export type MoodFx = {
   glowI: number;
   blobScale: number;
   particleCount: number;
+  eraClassic: number;
+  era70s: number;
+  era80s: number;
+  era90s: number;
+  era00s: number;
+  era10s: number;
+  era20s: number;
+  eraRed: number;
 };
-export const DEFAULT_FX: MoodFx = { patternIntensity: 0.45, vignette: 0.18, grain: 0.12, glowI: 0.6, blobScale: 1, particleCount: 120 };
+export const DEFAULT_FX: MoodFx = {
+  patternIntensity: 0.45, vignette: 0.18, grain: 0.12, glowI: 0.6, blobScale: 1, particleCount: 120,
+  eraClassic: 0, era70s: 0, era80s: 0, era90s: 0, era00s: 0, era10s: 0, era20s: 0, eraRed: 0,
+};
 
 export type MoodSample = {
   colors: Record<MoodColorKey, RGBTuple>;
@@ -159,6 +171,8 @@ function themeToTarget(theme: Theme): ThemeTarget {
     fx: {
       patternIntensity: theme.patternIntensity, vignette: theme.vignette, grain: theme.grain,
       glowI: theme.glowI, blobScale: theme.blobScale, particleCount: theme.particleCount,
+      ...eraWeights(theme.era ?? null),
+      eraRed: theme.crimeFamily ? 1 : 0,
     },
     effect: theme.effect,
     isLight: theme.isLight,
@@ -180,7 +194,7 @@ export function moodToTheme(name: MoodName): Theme {
     signature: 'soft-breath', pairName: null, vibe: null, vibes: [],
     effect: null, blobScale: 1, mood: name, moodLabel: d.label, look: d.label,
     duotone: false, isLight: MOODS[name].bgLum > 0.18,
-    genreNames: [], hues: { primary: 210, partner: 320, accent: 45 }, posterHues: [],
+    genreNames: [], hues: { primary: 210, partner: 320, accent: 45 }, posterHues: [], era: null,
   };
 }
 

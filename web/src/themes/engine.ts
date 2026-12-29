@@ -3,41 +3,53 @@
 // A vibe without its own theme resolves via VIBE_RELATIVE; without vibes,
 // genres + mood decide (two titles with the same broad mood still differ).
 import {
-  blendOklch, clamp, compositeRgb, contrastOfRgb, cssOf, hexToOklch, hueDist, hueLerp, hueMean,
+  blendOklch, clamp, compositeRgb, contrastOfRgb, cssOf, hexToOklch, hueDist, hueLerp,
   lerp, oklchToRgb255, parseColor, rgb255ToHex, smooth,
   type Oklch, type Rgb255,
 } from './color.ts';
-import { resolveVibeDef, resolveVibeThemeId, VIBES, type TitleVibesInput, type VibeDef, type VibeMoodVector } from './vibes.ts';
+import { CRIME_FAMILY_VIBE_IDS, resolveVibeDef, resolveVibeThemeId, VIBES, type TitleVibesInput, type VibeDef, type VibeMoodVector } from './vibes.ts';
 
 export type GenreDef = { name: string; h: number; p: number; a: number; c: number; w: number; fam: string };
+// Genre hues are OKLCH angles chosen so the rendered sRGB hue lands in the
+// family the user expects (Crime/Mystery crimson-red, Horror sickly green...).
 export const GENRES: Record<number, GenreDef> = {
-  28: { name: 'Action', h: 25, p: 50, a: 95, c: 0.17, w: 1.20, fam: 'action' },
-  12: { name: 'Adventure', h: 80, p: 35, a: 95, c: 0.13, w: 0.80, fam: 'adventure' },
-  16: { name: 'Animation', h: 300, p: 160, a: 50, c: 0.13, w: 1.10, fam: 'animation' },
-  35: { name: 'Comedy', h: 64, p: 330, a: 48, c: 0.14, w: 0.90, fam: 'comedy' },
-  80: { name: 'Crime', h: 252, p: 282, a: 20, c: 0.09, w: 1.00, fam: 'crime' },
-  99: { name: 'Documentary', h: 200, p: 60, a: 180, c: 0.05, w: 0.60, fam: 'documentary' },
-  18: { name: 'Drama', h: 262, p: 292, a: 40, c: 0.06, w: 0.35, fam: 'drama' },
-  10751: { name: 'Family', h: 60, p: 330, a: 160, c: 0.12, w: 0.70, fam: 'family' },
-  14: { name: 'Fantasy', h: 292, p: 160, a: 45, c: 0.14, w: 1.10, fam: 'fantasy' },
-  36: { name: 'History', h: 92, p: 32, a: 205, c: 0.08, w: 0.80, fam: 'history' },
-  27: { name: 'Horror', h: 14, p: 275, a: 158, c: 0.14, w: 1.30, fam: 'horror' },
-  10402: { name: 'Music', h: 332, p: 45, a: 200, c: 0.15, w: 1.00, fam: 'music' },
-  9648: { name: 'Mystery', h: 232, p: 190, a: 300, c: 0.09, w: 1.00, fam: 'mystery' },
-  10749: { name: 'Romance', h: 350, p: 322, a: 45, c: 0.13, w: 1.00, fam: 'romance' },
-  878: { name: 'Sci-Fi', h: 172, p: 262, a: 322, c: 0.14, w: 1.15, fam: 'scifi' },
-  53: { name: 'Thriller', h: 222, p: 342, a: 182, c: 0.11, w: 1.05, fam: 'thriller' },
-  10752: { name: 'War', h: 98, p: 42, a: 212, c: 0.08, w: 1.10, fam: 'war' },
-  37: { name: 'Western', h: 48, p: 22, a: 192, c: 0.12, w: 1.20, fam: 'western' },
-  10759: { name: 'Action & Adventure', h: 42, p: 190, a: 80, c: 0.14, w: 0.90, fam: 'action' },
-  10762: { name: 'Kids', h: 125, p: 315, a: 45, c: 0.13, w: 0.90, fam: 'animation' },
-  10763: { name: 'News', h: 212, p: 180, a: 320, c: 0.05, w: 0.50, fam: 'documentary' },
-  10764: { name: 'Reality', h: 322, p: 95, a: 200, c: 0.10, w: 0.60, fam: 'comedy' },
-  10765: { name: 'Sci-Fi & Fantasy', h: 242, p: 302, a: 160, c: 0.13, w: 1.00, fam: 'scifi' },
-  10766: { name: 'Soap', h: 342, p: 42, a: 300, c: 0.10, w: 0.60, fam: 'romance' },
-  10767: { name: 'Talk', h: 182, p: 330, a: 50, c: 0.08, w: 0.50, fam: 'comedy' },
-  10768: { name: 'War & Politics', h: 102, p: 222, a: 35, c: 0.08, w: 0.90, fam: 'war' },
+  28: { name: 'Action', h: 30, p: 58, a: 190, c: 0.24, w: 1.20, fam: 'action' },
+  12: { name: 'Adventure', h: 148, p: 62, a: 35, c: 0.13, w: 0.80, fam: 'adventure' },
+  16: { name: 'Animation', h: 318, p: 265, a: 55, c: 0.14, w: 1.10, fam: 'animation' },
+  35: { name: 'Comedy', h: 88, p: 28, a: 330, c: 0.14, w: 0.90, fam: 'comedy' },
+  80: { name: 'Crime', h: 16, p: 338, a: 58, c: 0.10, w: 1.00, fam: 'crime' },
+  99: { name: 'Documentary', h: 250, p: 228, a: 60, c: 0.035, w: 0.60, fam: 'documentary' },
+  18: { name: 'Drama', h: 292, p: 262, a: 45, c: 0.06, w: 0.35, fam: 'drama' },
+  10751: { name: 'Family', h: 82, p: 35, a: 325, c: 0.12, w: 0.70, fam: 'family' },
+  14: { name: 'Fantasy', h: 288, p: 332, a: 48, c: 0.14, w: 1.10, fam: 'fantasy' },
+  36: { name: 'History', h: 88, p: 155, a: 32, c: 0.08, w: 0.80, fam: 'history' },
+  27: { name: 'Horror', h: 138, p: 172, a: 70, c: 0.13, w: 1.30, fam: 'horror' },
+  10402: { name: 'Music', h: 326, p: 268, a: 188, c: 0.15, w: 1.00, fam: 'music' },
+  9648: { name: 'Mystery', h: 14, p: 322, a: 58, c: 0.10, w: 1.00, fam: 'mystery' },
+  10749: { name: 'Romance', h: 352, p: 322, a: 45, c: 0.13, w: 1.00, fam: 'romance' },
+  878: { name: 'Sci-Fi', h: 196, p: 262, a: 322, c: 0.14, w: 1.15, fam: 'scifi' },
+  53: { name: 'Thriller', h: 340, p: 295, a: 182, c: 0.11, w: 1.05, fam: 'thriller' },
+  10752: { name: 'War', h: 108, p: 215, a: 78, c: 0.08, w: 1.10, fam: 'war' },
+  37: { name: 'Western', h: 20, p: 348, a: 200, c: 0.12, w: 1.20, fam: 'western' },
+  10759: { name: 'Action & Adventure', h: 34, p: 145, a: 190, c: 0.16, w: 0.90, fam: 'action' },
+  10762: { name: 'Kids', h: 152, p: 330, a: 60, c: 0.13, w: 0.90, fam: 'animation' },
+  10763: { name: 'News', h: 250, p: 228, a: 60, c: 0.035, w: 0.50, fam: 'documentary' },
+  10764: { name: 'Reality', h: 85, p: 330, a: 180, c: 0.10, w: 0.60, fam: 'comedy' },
+  10765: { name: 'Sci-Fi & Fantasy', h: 242, p: 300, a: 60, c: 0.13, w: 1.00, fam: 'scifi' },
+  10766: { name: 'Soap', h: 348, p: 322, a: 45, c: 0.10, w: 0.60, fam: 'romance' },
+  10767: { name: 'Talk', h: 88, p: 330, a: 180, c: 0.08, w: 0.50, fam: 'comedy' },
+  10768: { name: 'War & Politics', h: 108, p: 215, a: 78, c: 0.08, w: 0.90, fam: 'war' },
 };
+/** OKLCH hue of the crime/mystery (red) family, for genre-less titles. */
+export const CRIME_FAMILY_HUE = 16;
+/** OKLCH hue of Epic: luminous gold (wine-red is its partner/accent). */
+export const EPIC_HUE = 82;
+function signedHueDelta(from: number, to: number): number {
+  return (((to - from + 540) % 360) - 180);
+}
+function clampHueNear(base: number, target: number, maxDeg: number): number {
+  return (((base + clamp(signedHueDelta(base, target), -maxDeg, maxDeg)) % 360) + 360) % 360;
+}
 export const FAM_SIGNATURE: Record<string, string> = {
   horror: 'heartbeat', scifi: 'scan-grid', romance: 'bloom', crime: 'blinds', comedy: 'bounce',
   fantasy: 'fireflies', war: 'ash-drift', music: 'ripples', mystery: 'fog', action: 'streaks',
@@ -118,6 +130,8 @@ export type ThemeInput = {
   posterTouch?: number;
   strength?: number | string;
 };
+export type Era = 'classic' | '70s' | '80s' | '90s' | '00s' | '10s' | '20s' | null;
+
 export type Theme = {
   bg1: string; bg2: string; bg3: string;
   glass: string; glassStrong: string; line: string;
@@ -135,12 +149,15 @@ export type Theme = {
   genreNames: string[];
   hues: { primary: number; partner: number; accent: number };
   posterHues: number[];
+  era?: Era;
+  crimeFamily?: boolean;
 };
 
 type VibeEntry = { id: string; v: VibeDef; strength: number };
 
 export function themeFor(input: ThemeInput = {}): Theme {
   let ids = (input.genreIds || []).filter((id) => GENRES[id]);
+  const hadGenres = ids.length > 0;
   if (!ids.length) ids = [18];
   const moodIn: Partial<VibeMoodVector> = input.mood || input.vibe?.mood || {};
   const B = clamp(moodIn.brightness != null ? moodIn.brightness : 0.5, 0, 1);
@@ -169,37 +186,46 @@ export function themeFor(input: ThemeInput = {}): Theme {
 
   const entries = ids.map((id, i) => ({ id, g: GENRES[id], w: GENRES[id].w * (i === 0 ? 1.15 : 1) })).sort((a, b) => b.w - a.w);
   const top = entries[0];
-  const second = entries[1] || null;
-  const duotone = Boolean(second && hueDist(top.g.h, second.g.h) > 80 && second.w >= 0.5 * top.w);
 
-  let primaryH: number, partnerH: number, accentH: number;
-  let posterHue: number | null = null;
-  for (const hex of posterColors) {
-    const po = hexToOklch(hex);
-    if (po.c >= 0.035 && po.l > 0.05 && po.l < 0.97) { posterHue = po.h; break; }
+  // The genre decides the hue family; the lead vibe may only shift it a
+  // little (below). Crime/Mystery -> red, Horror beats Mystery/Thriller
+  // unless the lead vibe is crime-family, with a light-family exception.
+  type GenreEntry = (typeof entries)[number];
+  const byId = (id: number): GenreEntry | null => entries.find((e) => e.id === id) || null;
+  const specificity = (e: GenreEntry): number => e.w * (e.id === 18 ? 0.35 : e.id === 53 ? 0.55 : 1);
+  const bySpecificity = [...entries].sort((a, b) => specificity(b) - specificity(a));
+  const crimeLead = leadVibeId != null && CRIME_FAMILY_VIBE_IDS.has(leadVibeId);
+  const lightLead = leadV ? leadV.band[0] >= 0.48 : false;
+  const lightException = lightLead && entries.some((e) => ['comedy', 'family', 'animation'].includes(e.g.fam));
+  const crimeE = byId(80);
+  const mysteryE = byId(9648);
+  const horrorE = byId(27);
+  let chosen: GenreEntry = bySpecificity[0];
+  const lightEntry = bySpecificity.find((e) => ['comedy', 'family', 'animation'].includes(e.g.fam)) || null;
+  if (lightException && (crimeE || mysteryE) && lightEntry) chosen = lightEntry;
+  else if (crimeE && !lightException) chosen = crimeE;
+  else if (horrorE && !crimeLead) chosen = horrorE;
+  else if (mysteryE && !lightException) chosen = mysteryE;
+  let genreHue = chosen.g.h;
+  let primaryFam = chosen.g.fam;
+  if (crimeLead && (!hadGenres || ['drama', 'thriller', 'mystery', 'crime', 'horror'].includes(chosen.g.fam))) {
+    genreHue = CRIME_FAMILY_HUE;
+    primaryFam = 'crime';
   }
-  if (duotone && second) {
-    let lead = top;
-    let partnerGenre = second;
-    if (posterHue != null && hueDist(second.g.h, posterHue) + 40 < hueDist(top.g.h, posterHue)) {
-      lead = second; partnerGenre = top;
-    }
-    primaryH = lead.g.h;
-    let cand = [partnerGenre.g.p, partnerGenre.g.h].filter((h) => hueDist(primaryH, h) > 55);
-    if (!cand.length) cand = [partnerGenre.g.p, partnerGenre.g.h];
-    const nearPoster = posterHue != null ? [...cand].sort((a, b) => hueDist(a, posterHue!) - hueDist(b, posterHue!))[0] : null;
-    if (nearPoster != null && posterHue != null && hueDist(nearPoster, posterHue) <= 60) partnerH = nearPoster;
-    else {
-      const clean = cand.filter((h) => !(h > 28 && h < 92));
-      partnerH = clean.length ? clean[0] : cand[0];
-    }
-    if (hueDist(primaryH, partnerH) > 120) partnerH = hueLerp(primaryH, partnerH, 0.45);
-    accentH = hueLerp(top.g.a, second.g.a, 0.5);
-  } else {
-    primaryH = hueMean(entries.map((e) => [e.g.h, e.w] as const));
-    partnerH = hueMean(entries.map((e) => [e.g.p, e.w] as const));
-    accentH = hueMean(entries.map((e) => [e.g.a, e.w] as const));
+  // Epic (lead vibe or the Epic page) is luminous gold — unless Crime/
+  // Mystery red or Horror already claimed the primary family above.
+  const epicLead = leadVibeId === 'epic';
+  if (epicLead && primaryFam !== 'crime' && !['crime', 'mystery', 'horror'].includes(chosen.g.fam)) {
+    genreHue = EPIC_HUE;
+    primaryFam = 'epic';
   }
+  const partnerEntry = bySpecificity.find((e) => e.id !== chosen.id) || null;
+  const duotone = Boolean(partnerEntry && hueDist(genreHue, partnerEntry.g.h) > 80 && partnerEntry.w >= 0.5 * chosen.w);
+  let primaryH = genreHue;
+  let partnerH = partnerEntry ? partnerEntry.g.p : chosen.g.p;
+  let accentH = partnerEntry ? hueLerp(chosen.g.a, partnerEntry.g.a, 0.45) : chosen.g.a;
+  if (primaryFam === 'crime' && crimeLead && !partnerEntry) { partnerH = 325; accentH = 58; }
+  if (primaryFam === 'epic' && !partnerEntry) { partnerH = 78; accentH = 348; }
   let chromaBase = entries.reduce((s, e) => s + e.g.c * e.w, 0) / entries.reduce((s, e) => s + e.w, 0);
 
   const pull = touch * 0.35;
@@ -215,23 +241,31 @@ export function themeFor(input: ThemeInput = {}): Theme {
   });
 
   const warmShift = (W - 0.5) * 36;
-  primaryH = (primaryH + warmShift + 360) % 360;
-  partnerH = (partnerH + warmShift + 360) % 360;
-  accentH = (accentH + warmShift * 0.6 + 360) % 360;
+  primaryH = (((primaryH + warmShift * 0.3) % 360) + 360) % 360;
+  partnerH = (((partnerH + warmShift * 0.5) % 360) + 360) % 360;
+  accentH = (((accentH + warmShift * 0.6) % 360) + 360) % 360;
+  const partnerBaseH = partnerH;
+  const crimeFamily = primaryFam === 'crime' || primaryFam === 'mystery';
   let vibeBand: readonly [number, number] | null = null;
   if (leadV) {
-    primaryH = (leadV.h + warmShift * 0.5 + 360) % 360;
+    // Lead vibe shifts the primary hue by at most ~15 degrees, inside the
+    // genre family; lightness/saturation/pattern still come from the vibe.
+    primaryH = clampHueNear(genreHue, leadV.h + warmShift * 0.3, crimeFamily ? 8 : 15);
     const sup1 = vibes[1] || null;
     const sup2 = vibes[2] || null;
     let partnerTarget = (sup1 ? hueLerp(leadV.h2, sup1.v.h, 0.35 * sup1.strength) : leadV.h2) + warmShift * 0.5;
     partnerTarget = ((partnerTarget % 360) + 360) % 360;
     if (partnerTarget > 38 && partnerTarget < 118) partnerTarget = partnerTarget < 78 ? 34 : 122;
-    const blendedPartner = hueLerp(partnerTarget, partnerH, sup1 ? 0.18 : 0.15);
-    partnerH = blendedPartner > 38 && blendedPartner < 118 ? partnerTarget : blendedPartner;
+    const blendedPartner = hueLerp(partnerTarget, partnerH, sup1 ? 0.35 : 0.4);
+    const nextPartner = blendedPartner > 38 && blendedPartner < 118 ? partnerTarget : blendedPartner;
+    partnerH = clampHueNear(partnerBaseH, nextPartner, 12);
     const accentTarget = (sup2 ? hueLerp(leadV.a, sup2.v.a, 0.4) : sup1 ? hueLerp(leadV.a, sup1.v.a, 0.3) : leadV.a) + warmShift * 0.3;
     accentH = hueLerp(accentH, ((accentTarget % 360) + 360) % 360, sup2 ? 0.5 : sup1 ? 0.45 : 0.55);
     vibeBand = leadV.band;
   }
+  // Crime/mystery must read crimson at a glance: pull the partner hue into
+  // the red family too, so every background stop and the globe stay red.
+  if (crimeFamily) partnerH = clampHueNear(genreHue, partnerH, 10);
   let bgBase: number;
   if (vibeBand) bgBase = clamp(lerp(vibeBand[0], vibeBand[1], B) - T * 0.02, 0.08, 0.96);
   else {
@@ -239,31 +273,43 @@ export function themeFor(input: ThemeInput = {}): Theme {
     bgBase = lightT > 0.5 ? lerp(0.80, 0.93, (B - 0.5) * 2) : lerp(0.325, 0.22, (0.5 - B) * 2);
     bgBase = clamp(bgBase - (lightT > 0.5 ? T * 0.03 : T * 0.035), 0.17, 0.95);
   }
+  // Action reads lighter (and lets its scarlet-orange chroma stay in gamut).
+  if (primaryFam === 'action') bgBase = clamp(bgBase + 0.06, 0.08, 0.96);
   const isLight = bgBase > 0.5;
 
   let bgC = clamp(chromaBase * chromaGain * (leadV ? leadV.sat : 1), 0.012, isLight ? 0.105 : 0.19);
   if (leadV) bgC = clamp(Math.max(bgC, 0.085 * leadV.sat), 0.012, isLight ? 0.105 : 0.19);
   if (isLight) bgC = Math.min(bgC, 0.11 * (0.55 + strF * 0.5));
+  if (primaryFam === 'epic') bgC = clamp(Math.max(bgC, isLight ? 0.075 : 0.115), 0.012, isLight ? 0.105 : 0.19);
+  if (crimeFamily) bgC = clamp(Math.max(bgC, isLight ? 0.085 : 0.13), 0.012, isLight ? 0.105 : 0.19);
   const bg1: Oklch = { l: clamp(bgBase + 0.045, 0.12, 0.94), c: bgC, h: primaryH };
   const bg2: Oklch = { l: bgBase, c: bgC * 0.92, h: duotone ? hueLerp(primaryH, partnerH, 0.35) : partnerH };
   const bg3: Oklch = { l: clamp(bgBase + (isLight ? 0.02 : -0.005), 0.10, 0.95), c: bgC * 0.8, h: (accentH + 25) % 360 };
+  if (crimeFamily) bg3.h = (((genreHue + 8) % 360) + 360) % 360;
   const bg2r = oklchToRgb255(bg2);
 
   let blobCbase = clamp(chromaBase * 1.45 * chromaGain * (0.75 + E * 0.45) * (leadV ? leadV.sat : 1), 0.05, 0.23);
   if (leadV) blobCbase = Math.max(blobCbase, Math.min(0.16 * leadV.sat, 0.23));
-  const blobA: Oklch = { l: isLight ? 0.63 : leadV && leadV.band[1] < 0.35 ? 0.57 : top.g.fam === 'horror' ? 0.57 : 0.66, c: blobCbase * (top.g.fam === 'horror' ? 1.18 : 1), h: primaryH };
+  if (primaryFam === 'epic') blobCbase = clamp(Math.max(blobCbase, 0.17), 0.05, 0.23);
+  if (crimeFamily) blobCbase = clamp(Math.max(blobCbase, 0.185), 0.05, 0.23);
+  const blobA: Oklch = { l: isLight ? 0.63 : leadV && leadV.band[1] < 0.35 ? 0.57 : primaryFam === 'horror' ? 0.57 : 0.66, c: blobCbase * (primaryFam === 'horror' ? 1.18 : 1), h: primaryH };
   const blobB: Oklch = { l: isLight ? 0.66 : 0.63, c: blobCbase * 0.95, h: partnerH };
   if (leadV && leadV.blobL != null) { blobA.l = leadV.blobL; blobB.l = Math.min(0.72, leadV.blobL + 0.06); }
-  /* Spec override: organized crime blob is truly burgundy with restrained gold, not pink/teal. */
+  if (crimeFamily) { blobA.l = Math.min(blobA.l, 0.50); blobB.l = Math.min(blobB.l, 0.50); }
+  /* Organized crime globe stays burgundy/wine-red (small gold only via the
+     accent glint), so the centre globe reads red like the background. */
   if (leadVibeId === 'organized-crime') {
-    blobA.h = 24; blobA.l = 0.40; blobA.c = clamp(blobCbase * 0.9, 0.10, 0.16);
-    blobB.h = 85; blobB.l = 0.60; blobB.c = 0.06;
+    blobA.h = 18; blobA.l = 0.42; blobA.c = clamp(blobCbase * 0.95, 0.10, 0.17);
+    blobB.h = 345; blobB.l = 0.50; blobB.c = clamp(blobCbase * 0.55, 0.06, 0.12);
   }
   const blobC: Oklch = { l: clamp(0.7 + WO * 0.12, 0.6, 0.85), c: clamp(blobCbase * 0.7, 0.03, 0.17), h: accentH };
   const accent2: Oklch = { l: isLight ? 0.6 : 0.7, c: clamp(blobCbase * 0.85, 0.04, 0.2), h: partnerH };
-  deMud(bg1, !isLight); deMud(bg2, !isLight); deMud(bg3, !isLight);
-  deMud(blobA, !isLight); deMud(blobB, !isLight); deMud(blobC, !isLight); deMud(accent2, !isLight);
-  if (leadVibeId === 'organized-crime') { blobA.h = 24; blobB.h = 85; }
+  // Epic gold sits in deMud's mud range; exempt its primary colours so the
+  // gold stays luminous instead of being pushed to sage or scarlet.
+  if (primaryFam !== 'epic') { deMud(bg1, !isLight); deMud(blobA, !isLight); }
+  deMud(bg2, !isLight); deMud(bg3, !isLight);
+  deMud(blobB, !isLight); deMud(blobC, !isLight); deMud(accent2, !isLight);
+  if (leadVibeId === 'organized-crime') { blobA.h = 18; blobB.h = 345; }
 
   const glassO: Oklch = { l: isLight ? 0.965 : 0.10, c: clamp(bgC * 0.35, 0.004, 0.05), h: primaryH };
   const glassA = isLight ? 0.72 : 0.78;
@@ -349,6 +395,8 @@ export function themeFor(input: ThemeInput = {}): Theme {
     genreNames,
     hues: { primary: primaryH, partner: partnerH, accent: accentH },
     posterHues,
+    era: null,
+    crimeFamily,
   };
 }
 
@@ -374,6 +422,8 @@ export function blend(themeA: Theme, themeB: Theme, t0: number): Theme {
   out.mood = src.mood; out.moodLabel = src.moodLabel; out.look = src.look;
   out.duotone = src.duotone; out.isLight = src.isLight; out.genreNames = src.genreNames;
   out.hues = src.hues; out.posterHues = src.posterHues;
+  out.era = src.era ?? null;
+  out.crimeFamily = src.crimeFamily ?? false;
   return out;
 }
 

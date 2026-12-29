@@ -15,34 +15,45 @@ import {
   type TitleVibes,
 } from '../categories';
 import { inferMoodFromGenres, moodController, moodToTheme, resolveMoodName } from '../moods';
-import { themeFor, type Theme } from '../themes';
+import { themeFor, withEra, type Theme } from '../themes';
 import { getCachedVibes, requestSingleVibes, setCachedVibes } from '../vibeCache';
 import { prefetchTitleDetails, requestTitleDetails } from '../titleCache';
 
 const NEUTRAL_MOOD = { brightness: 0.5, warmth: 0.5, tension: 0.5, energy: 0.5, wonder: 0.5 };
+const BRIGHT_MOOD = { brightness: 0.75, warmth: 0.65, tension: 0.15, energy: 0.7, wonder: 0.55 };
+/** Light-hearted genres open on a light page: comedy, family, animation, kids, romance, music, reality, talk. */
+const BRIGHT_GENRES = new Set([35, 10751, 16, 10762, 10749, 10402, 10764, 10767]);
 
-function themeForTitle(vibes: TitleVibes | null | undefined, genreIds: readonly number[]): Theme {
-  return themeFor({
-    vibe: vibes && typeof vibes.lead === 'string'
-      ? { lead: vibes.lead, supporting: vibes.supporting || [], mood: vibes.mood }
-      : null,
-    genreIds: genreIds || [],
-    mood: vibes?.mood,
-  });
+function themeForTitle(
+  vibes: TitleVibes | null | undefined,
+  genreIds: readonly number[],
+  year?: string | null,
+): Theme {
+  return withEra(
+    themeFor({
+      vibe: vibes && typeof vibes.lead === 'string'
+        ? { lead: vibes.lead, supporting: vibes.supporting || [], mood: vibes.mood }
+        : null,
+      genreIds: genreIds || [],
+      mood: vibes?.mood,
+    }),
+    year ?? null,
+  );
 }
 
 function themeForCategory(filter: CategoryFilter): Theme {
   if (filter.vibeId) {
-    return themeFor({
+    const t = themeFor({
       vibe: { lead: filter.vibeId, supporting: [] },
       genreIds: filter.genreId != null ? [filter.genreId] : [],
     });
+    return filter.vibeId === 'retro-80s' ? withEra(t, '1985') : t;
   }
   if (filter.genreId != null) {
     return themeFor({
       vibe: null,
       genreIds: [filter.genreId],
-      mood: NEUTRAL_MOOD,
+      mood: BRIGHT_GENRES.has(filter.genreId) ? BRIGHT_MOOD : NEUTRAL_MOOD,
     });
   }
   if (filter.mood) {
@@ -269,7 +280,7 @@ export function useNavigation({
           requestSingleVibes(item.key);
         }
         const effectiveVibe = details.vibes ?? getCachedVibes(item.key);
-        const titleTheme = themeForTitle(effectiveVibe, details.genreIds);
+        const titleTheme = themeForTitle(effectiveVibe, details.genreIds, details.year ?? item.year);
         const serverMood = resolveMoodName(titleTheme.mood) ?? inferMoodFromGenres(details.genreIds);
         moodController.setTheme(titleTheme);
         setSelectedItem((prev) =>

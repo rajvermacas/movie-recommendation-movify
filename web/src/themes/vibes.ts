@@ -109,9 +109,9 @@ export const EFFECTS: Record<string, EffectDef> = {
 export const VIBES: Record<string, VibeDef> = {
   "mystery": {
     "label": "Mystery",
-    "h": 258,
-    "h2": 205,
-    "a": 72,
+    "h": 18,
+    "h2": 335,
+    "a": 58,
     "band": [
       0.18,
       0.3
@@ -125,9 +125,9 @@ export const VIBES: Record<string, VibeDef> = {
   },
   "crime": {
     "label": "Crime",
-    "h": 196,
-    "h2": 232,
-    "a": 165,
+    "h": 14,
+    "h2": 325,
+    "a": 55,
     "band": [
       0.16,
       0.28
@@ -142,7 +142,7 @@ export const VIBES: Record<string, VibeDef> = {
   "organized-crime": {
     "label": "Organized crime",
     "h": 350,
-    "h2": 165,
+    "h2": 85,
     "a": 82,
     "band": [
       0.17,
@@ -589,12 +589,12 @@ export const VIBES: Record<string, VibeDef> = {
   },
   "epic": {
     "label": "Epic",
-    "h": 42,
-    "h2": 228,
-    "a": 78,
+    "h": 80,
+    "h2": 338,
+    "a": 345,
     "band": [
-      0.16,
-      0.28
+      0.32,
+      0.48
     ],
     "sat": 1.15,
     "blobSpeed": 0.6,
@@ -690,5 +690,9 @@ export const VIBE_RELATIVE: Record<string, string> = {
   "winter": "survival",
   "deep-sea": "space"
 };
+/** Resolved vibe ids that belong to the murder/crime/mystery (red) family. */
+export const CRIME_FAMILY_VIBE_IDS: ReadonlySet<string> = new Set([
+  'mystery', 'crime', 'organized-crime', 'heist', 'neon-noir',
+]);
 export function resolveVibeDef(id: string): VibeDef | null { if (Object.hasOwn(VIBES, id)) return VIBES[id]; const rel = Object.hasOwn(VIBE_RELATIVE, id) ? VIBE_RELATIVE[id] : null; return rel && Object.hasOwn(VIBES, rel) ? VIBES[rel] : null; }
 export function resolveVibeThemeId(id: string): string { return Object.hasOwn(VIBES, id) ? id : (Object.hasOwn(VIBE_RELATIVE, id) ? VIBE_RELATIVE[id] : id); }

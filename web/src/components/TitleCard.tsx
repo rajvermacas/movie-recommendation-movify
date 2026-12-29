@@ -235,6 +235,7 @@ export function TitleCard({
 
   const reason = stageItem?.reason;
   const watchedOnly = reaction.watched && !reaction.loved && !reaction.notForMe;
+
   // Optional "why not for me" field: opens when Not for me turns on, shows
   // the saved reason with Edit otherwise, and stays quiet after a skip.
   const reasonKey = stageItem?.key ?? '';
@@ -259,6 +260,12 @@ export function TitleCard({
     }
   };
 
+  // Epic is shown as a genre on the card, not repeated among the vibe chips.
+  const epicAsGenre = Boolean(
+    vibes &&
+      (vibes.lead === 'epic' ||
+        (vibes.supporting || []).some((s) => s.id === 'epic' && s.strength >= 0.5)),
+  );
 
   const statusText = anyLoading
     ? `Loading details for ${title || 'this title'}`
@@ -299,16 +306,21 @@ export function TitleCard({
             <div className="chips" style={{ marginTop: 10 }}>
               {vibes && vibes.source === 'ai' ? (
                 <>
-                  <button
-                    type="button"
-                    className={`chip mood-chip${activeVibeId === vibes.lead ? ' is-active' : ''}`}
-                    aria-pressed={activeVibeId === vibes.lead}
-                    aria-label={`Show ${getVibeLabel(vibes.lead)} titles`}
-                    onClick={() => onSelectVibe?.(vibes.lead, getVibeLabel(vibes.lead))}
-                  >
-                    {getVibeLabel(vibes.lead)}
-                  </button>
-                  {vibes.supporting.slice(0, 2).map((sup) => {
+                  {vibes.lead !== 'epic' && (
+                    <button
+                      type="button"
+                      className={`chip mood-chip${activeVibeId === vibes.lead ? ' is-active' : ''}`}
+                      aria-pressed={activeVibeId === vibes.lead}
+                      aria-label={`Show ${getVibeLabel(vibes.lead)} titles`}
+                      onClick={() => onSelectVibe?.(vibes.lead, getVibeLabel(vibes.lead))}
+                    >
+                      {getVibeLabel(vibes.lead)}
+                    </button>
+                  )}
+                  {vibes.supporting
+                    .slice(0, 2)
+                    .filter((sup) => !(sup.id === 'epic' && sup.strength >= 0.5))
+                    .map((sup) => {
                     const supLabel = getVibeLabel(sup.id) || formatVibeLabel(sup.id);
                     const isActive = activeVibeId === sup.id;
                     return (
@@ -584,6 +596,32 @@ export function TitleCard({
                       </span>
                     );
                   })}
+                  {epicAsGenre ? (
+                    onSelectVibe ? (
+                      <button
+                        type="button"
+                        className={`chip chip-secondary${activeVibeId === 'epic' ? ' is-active' : ''}`}
+                        aria-pressed={activeVibeId === 'epic'}
+                        aria-label="Show Epic titles"
+                        onClick={() => onSelectVibe('epic', 'Epic')}
+                      >
+                        Epic
+                      </button>
+                    ) : (
+                      <span className="chip chip-secondary">Epic</span>
+                    )
+                  ) : (
+                    !vibesSettled &&
+                    open && (
+                      <span
+                        className="chip chip-secondary"
+                        style={{ visibility: 'hidden' }}
+                        aria-hidden="true"
+                      >
+                        Epic
+                      </span>
+                    )
+                  )}
                 </div>
               ) : (
                 <p className="extra-note">No genres available.</p>

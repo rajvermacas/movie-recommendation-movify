@@ -81,6 +81,12 @@ export function createAtmosphere(scene: THREE.Scene): Atmosphere {
       uPatI: { value: 0.45 },
       uVig: { value: 0.1 },
       uGrain: { value: 0.12 },
+      uEraA: { value: new THREE.Vector3(0, 0, 0) },
+      uEraB: { value: new THREE.Vector3(0, 0, 0) },
+      uEraC: { value: 0 },
+      uEraTime: { value: 0 },
+      uEraTint: { value: new THREE.Color('#ffffff') },
+      uEraRed: { value: 0 },
     },
     depthTest: false,
     depthWrite: false,
@@ -177,6 +183,25 @@ export function createAtmosphere(scene: THREE.Scene): Atmosphere {
       // bright background by the theme engine, so this loses no contrast.
       skyMat.uniforms.uVig.value = mood.isLight ? mood.fx.vignette * 0.22 : mood.fx.vignette;
       skyMat.uniforms.uGrain.value = mood.isLight ? mood.fx.grain * 0.4 : mood.fx.grain;
+      (skyMat.uniforms.uEraA.value as THREE.Vector3).set(
+        mood.fx.eraClassic || 0,
+        mood.fx.era70s || 0,
+        mood.fx.era80s || 0,
+      );
+      (skyMat.uniforms.uEraB.value as THREE.Vector3).set(
+        mood.fx.era90s || 0,
+        mood.fx.era00s || 0,
+        mood.fx.era10s || 0,
+      );
+      skyMat.uniforms.uEraC.value = mood.fx.era20s || 0;
+      (skyMat.uniforms.uEraTint.value as THREE.Color).setRGB(
+        mood.colors.blobA[0],
+        mood.colors.blobA[1],
+        mood.colors.blobA[2],
+      );
+      skyMat.uniforms.uEraRed.value = mood.fx.eraRed || 0;
+      // The era layer is frozen under prefers-reduced-motion.
+      skyMat.uniforms.uEraTime.value = reduced ? 8 : elapsed;
 
       const pMode = (effectId && EFFECTS[effectId]?.particles) || null;
       const tune = (pMode && PARTICLE_TUNE[pMode]) || null;

@@ -57,8 +57,31 @@ export function BrowseSheet({
     return GENRE_OPTIONS.filter((g) => g.name.toLowerCase().includes(needle));
   }, [needle]);
 
+  // Epic is presented as a genre here (it is backed by the epic vibe list),
+  // so it merges into the alphabetical genre chips and stays out of vibes.
+  const genreDisplay = useMemo(() => {
+    const items = filteredGenres.map((g) => ({
+      key: `genre-${g.id}`,
+      name: g.name,
+      active: activeCategory?.genreId === g.id,
+      vibeId: null as string | null,
+      genreId: g.id as number | null,
+    }));
+    if (!needle || 'epic'.includes(needle)) {
+      items.push({
+        key: 'genre-epic',
+        name: 'Epic',
+        active: activeCategory?.vibeId === 'epic',
+        vibeId: 'epic',
+        genreId: null,
+      });
+    }
+    items.sort((a, b) => a.name.localeCompare(b.name));
+    return items;
+  }, [filteredGenres, needle, activeCategory]);
+
   const groupedVibes = useMemo(() => {
-    const placed = new Set<string>();
+    const placed = new Set<string>(['epic']);
     const match = (item: { id: string; label: string; definition?: string }) => {
       if (!needle) return true;
       return (
@@ -90,7 +113,7 @@ export function BrowseSheet({
 
   if (!open) return null;
 
-  const hasMatches = filteredGenres.length > 0 || groupedVibes.length > 0;
+  const hasMatches = genreDisplay.length > 0 || groupedVibes.length > 0;
 
   return (
     <div
@@ -140,28 +163,26 @@ export function BrowseSheet({
         </label>
 
         <div className="browse-scroll">
-          {filteredGenres.length > 0 && (
+          {genreDisplay.length > 0 && (
             <section aria-label="Genres">
               <div className="browse-group-title">Genres</div>
               <div className="chips">
-                {filteredGenres.map((g) => {
-                  const active = activeCategory?.genreId === g.id;
-                  return (
-                    <button
-                      key={g.id}
-                      type="button"
-                      className={`chip${active ? ' is-active' : ''}`}
-                      aria-pressed={active}
-                      aria-label={`Show ${g.name} titles`}
-                      onClick={() => {
-                        onClose();
-                        onSelectGenre(g.id, g.name);
-                      }}
-                    >
-                      {g.name}
-                    </button>
-                  );
-                })}
+                {genreDisplay.map((g) => (
+                  <button
+                    key={g.key}
+                    type="button"
+                    className={`chip${g.active ? ' is-active' : ''}`}
+                    aria-pressed={g.active}
+                    aria-label={`Show ${g.name} titles`}
+                    onClick={() => {
+                      onClose();
+                      if (g.vibeId) onSelectVibe(g.vibeId, g.name);
+                      else if (g.genreId != null) onSelectGenre(g.genreId, g.name);
+                    }}
+                  >
+                    {g.name}
+                  </button>
+                ))}
               </div>
             </section>
           )}

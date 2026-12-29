@@ -11,6 +11,7 @@ import { GlobeControls } from './controls';
 import { SpinChargeTracker, SPIN } from '../spinRefresh';
 import { computeLayoutMetrics } from './layout';
 import type {
+  BallScreenInfo,
   LayoutMetrics,
   SceneCallbacks,
   SceneUpdateState,
@@ -18,7 +19,7 @@ import type {
   VaultBadgePos,
 } from './types';
 
-export type { SceneCallbacks, SceneUpdateState, SceneViewMode, VaultBadgePos };
+export type { BallScreenInfo, SceneCallbacks, SceneUpdateState, SceneViewMode, VaultBadgePos };
 
 export function hasWebGL(): boolean {
   try {
@@ -54,6 +55,10 @@ export class MovifyScene {
   private lastRingQuantized = -1;
   private lastSpinUiSignature = '';
   private spinUiVisible = false;
+  private ballInfo: BallScreenInfo | null = null;
+  private lastBallSignature = '';
+  private bubblesOpen = false;
+  private ballHoverPrev = false;
 
   private metrics: LayoutMetrics = {
     width: window.innerWidth,
@@ -182,6 +187,13 @@ export class MovifyScene {
       onHoverTitle: (item) => this.callbacks.onHoverTitle?.(item),
       onBackgroundClick: () => this.callbacks.onBackgroundClick(),
       onUserSpinAngle: (angleAbs) => this.spinTracker.feed(angleAbs, performance.now()),
+      getBallInfo: () => this.ballInfo,
+      onBallClick: () => this.callbacks.onBallClick?.(),
+      onBallSpinStart: () => this.callbacks.onBallSpinStart?.(),
+      onBallHover: (hover) => {
+        if (hover && !this.ballHoverPrev) this.splash = Math.max(this.splash, 0.4);
+        this.ballHoverPrev = hover;
+      },
     });
 
     this.updateLayout();
@@ -243,8 +255,8 @@ export class MovifyScene {
     this.raf = requestAnimationFrame(this.frame);
   }
 
-  public pulse(): void {
-    this.splash = 1;
+  public pulse(strength = 1): void {
+    this.splash = Math.max(this.splash, strength);
   }
 
   public resetSpinCharge(): void {
@@ -264,6 +276,7 @@ export class MovifyScene {
   }
 
   public setState(next: SceneUpdateState): void {
+    if (typeof next.moodBubblesOpen === 'boolean') this.bubblesOpen = next.moodBubblesOpen;
     const now = performance.now();
     const modeChanged = next.mode !== this.mode;
     const prevSelected = this.selectedKey;
@@ -447,6 +460,31 @@ export class MovifyScene {
     });
   }
 
+  /** Projected ball centre/radius for hit-testing + the mood-bubble overlay. */
+  private updateBallScreen(): void {
+    const cam = this.cameraRig.camera;
+    const center = this.heroBlob.group.position;
+    const v = center.clone().project(cam);
+    const edge = new THREE.Vector3(2.9, center.y, 0).project(cam);
+    const x = (v.x * 0.5 + 0.5) * this.metrics.width;
+    const y = (-v.y * 0.5 + 0.5) * this.metrics.height;
+    const radiusPx = Math.abs((edge.x * 0.5 + 0.5) * this.metrics.width - x);
+    const info: BallScreenInfo = {
+      x,
+      y,
+      radiusPx,
+      frontDist: cam.position.distanceTo(center) - 2.9,
+    };
+    this.ballInfo = info;
+    if (this.callbacks.onBallScreen) {
+      const sig = `${Math.round(x)}:${Math.round(y)}:${Math.round(radiusPx)}`;
+      if (sig !== this.lastBallSignature) {
+        this.lastBallSignature = sig;
+        this.callbacks.onBallScreen(info);
+      }
+    }
+  }
+
   private updateSpinRing(): void {
     // Visible beside the open card too (camera frames the free area).
     const show = this.spinCharge >= SPIN.FEEDBACK_THRESHOLD;
@@ -567,7 +605,7 @@ export class MovifyScene {
       if (p >= 1) this.introActive = false;
     }
 
-    this.controls.step(sdt, dt);
+    this.controls.step(this.bubblesOpen ? sdt * 0.35 : sdt, dt);
     this.spinTracker.tick(now, sdt);
 
     const panelOpen = Boolean(this.selectedKey);
@@ -583,6 +621,8 @@ export class MovifyScene {
       chatOpen: this.chatOpen,
       selectedCard,
     });
+
+    this.updateBallScreen();
 
     const mood = moodController.current;
     this.splash *= Math.exp(-1.9 * dt);
@@ -614,7 +654,7 @@ export class MovifyScene {
       selectedKey: this.selectedKey,
     });
     this.cardManager.updateVisuals({
-      realDt: sdt,
+      realDt: this.bubblesOpen ? sdt * 0.5 : sdt,
       elapsed: this.elapsed,
       introActive: this.introActive,
       introElapsed: this.introElapsed,

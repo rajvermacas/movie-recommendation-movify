@@ -35,6 +35,8 @@
   min-height: 0;
   margin-right: -26px;
   padding-right: 26px;
+  /* Headroom so the close button's focus ring is never clipped at the top. */
+  padding-top: 8px;
   display: flex;
   flex-direction: column;
   gap: 15px;

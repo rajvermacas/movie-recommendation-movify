@@ -20,6 +20,14 @@ export type ControlsDeps = {
   onBackgroundClick: () => void;
   /** Absolute angle (rad) travelled by direct user input only. */
   onUserSpinAngle?: (angleAbsRad: number) => void;
+  /** Central ball screen circle + front-surface depth, or null. */
+  getBallInfo?: () => { x: number; y: number; radiusPx: number; frontDist: number } | null;
+  /** Click (no drag) landed on the ball with no poster in front of it. */
+  onBallClick?: () => void;
+  /** User started spinning by drag, wheel or arrow keys. */
+  onBallSpinStart?: () => void;
+  /** Ball hover entered/left (for glow/wobble). */
+  onBallHover?: (hover: boolean) => void;
 };
 
 const KEY_TWINS: Record<string, string> = { '+': '=', '=': '+', '-': '_', _: '-' };
@@ -56,6 +64,8 @@ export class GlobeControls {
   pointerSmooth = new THREE.Vector2(0, 0);
   pointerInside = false;
   hoveredKey: string | null = null;
+  ballHovered = false;
+  private lastPickDist = Infinity;
 
   // Cumulative counters for telemetry/debugging
   totalYaw = 0;
@@ -237,6 +247,7 @@ export class GlobeControls {
   }
 
   private pickAt(forClick = false): string | null {
+    this.lastPickDist = Infinity;
     this.raycaster.setFromCamera(this.pickVec.copy(this.pointerNdc), this.deps.camera);
     this.hits.length = 0;
     this.raycaster.intersectObjects(this.deps.getActiveMeshes(), false, this.hits);
@@ -249,12 +260,40 @@ export class GlobeControls {
         // Clicks work right after load: painted, fading-in and even
         // not-yet-painted posters open (details load by id). A poster
         // mid swap-out still shows its current title, so it may open too.
-        if (c.targetOpacity > 0.15 && (c.op > 0.08 || c.texReady || c.awaitingPaint)) return key;
+        if (c.targetOpacity > 0.15 && (c.op > 0.08 || c.texReady || c.awaitingPaint)) {
+          this.lastPickDist = this.hits[i].distance;
+          return key;
+        }
       } else if (!c.swapFlipping && c.texReady && c.targetOpacity > 0.3 && c.op > 0.25) {
+        this.lastPickDist = this.hits[i].distance;
         return key;
       }
     }
     return null;
+  }
+
+  /** Ball screen circle test at client coords; poster distance decides ties. */
+  private ballAt(clientX: number, clientY: number): boolean {
+    const ball = this.deps.getBallInfo?.();
+    if (!ball) return false;
+    const dx = clientX - ball.x;
+    const dy = clientY - ball.y;
+    return dx * dx + dy * dy <= ball.radiusPx * ball.radiusPx * 1.04;
+  }
+
+  /** True when the picked poster sits in front of the ball's front surface. */
+  private posterInFrontOfBall(pickedKey: string | null): boolean {
+    if (!pickedKey) return false;
+    const ball = this.deps.getBallInfo?.();
+    if (!ball) return false;
+    return this.lastPickDist < ball.frontDist;
+  }
+
+  private setBallHovered(hover: boolean): void {
+    if (this.ballHovered === hover) return;
+    this.ballHovered = hover;
+    this.deps.canvas.classList.toggle('ball-hover', hover);
+    this.deps.onBallHover?.(hover);
   }
 
   step(realDt: number, dt: number): void {
@@ -353,7 +392,15 @@ export class GlobeControls {
       if (!this.dragging && this.pointerInside) {
         this.deps.scene.updateMatrixWorld();
         const prevKey = this.hoveredKey;
-        this.hoveredKey = this.pickAt();
+        const picked = this.pickAt();
+        // A poster in front of the ball always wins; over the ball itself
+        // (no front poster under the pointer) the ball wins over back posters.
+        const m = this.deps.getMetrics();
+        const clientX = ((this.pointerNdc.x * 0.5 + 0.5) * m.width);
+        const clientY = ((-this.pointerNdc.y * 0.5 + 0.5) * m.height);
+        const overBall = this.ballAt(clientX, clientY) && !this.posterInFrontOfBall(picked);
+        this.hoveredKey = overBall ? null : picked;
+        this.setBallHovered(overBall);
         this.deps.canvas.classList.toggle('pointing', Boolean(this.hoveredKey));
         if (this.hoveredKey !== prevKey) {
           this.hoverPendingKey = this.hoveredKey;
@@ -364,6 +411,7 @@ export class GlobeControls {
         this.hoveredKey = null;
         this.hoverPendingKey = null;
         this.hoverFiredKey = null;
+        this.setBallHovered(false);
         this.deps.canvas.classList.remove('pointing');
       }
     }
@@ -476,6 +524,7 @@ export class GlobeControls {
     this.lastX = e.clientX;
     this.lastY = e.clientY;
     if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > 7) {
+      if (!this.dragged) this.deps.onBallSpinStart?.();
       this.dragged = true;
     }
     const dtEv = Math.max(0.008, ((e.timeStamp || performance.now()) - this.lastMoveT) / 1000);
@@ -506,15 +555,18 @@ export class GlobeControls {
       this.pinching = false;
       this.pinchMoved = false;
       this.hoveredKey = null;
+      this.setBallHovered(false);
       this.deps.canvas.classList.remove('pointing');
       if (!wasDragged && !wasPinch && !cancelled) {
         this.updatePointer(e);
         this.deps.scene.updateMatrixWorld();
         const key = this.pickAt(true);
-        if (key) {
+        if (!this.posterInFrontOfBall(key) && this.ballAt(e.clientX, e.clientY)) {
+          this.deps.onBallClick?.();
+        } else if (key) {
           const card = this.deps.getCardByKey(key);
           if (card) this.deps.onSelectTitle(card.item);
-        } else if (this.deps.getSelectedKey()) {
+        } else {
           this.deps.onBackgroundClick();
         }
       }
@@ -535,6 +587,7 @@ export class GlobeControls {
     this.pointerInside = false;
     this.pointerTargetStrength = 0;
     this.hoveredKey = null;
+    this.setBallHovered(false);
     this.deps.canvas.classList.remove('pointing');
   };
   private onContextMenu = (e: MouseEvent): void => {
@@ -560,6 +613,7 @@ export class GlobeControls {
       this.velPitch = 0;
     }
     this.releasePanelFocus();
+    this.deps.onBallSpinStart?.();
     this.noteInput();
   };
 
@@ -612,6 +666,7 @@ export class GlobeControls {
     }
     e.preventDefault();
     this.deps.skipIntro();
+    this.deps.onBallSpinStart?.();
     if (!e.key.startsWith('Arrow')) this.startZoom();
     this.releasePanelFocus();
     this.noteInput();

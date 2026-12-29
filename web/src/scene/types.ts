@@ -18,6 +18,14 @@ export type SpinChargeUiState = {
   visible: boolean;
 };
 
+export type BallScreenInfo = {
+  x: number;
+  y: number;
+  radiusPx: number;
+  /** Camera distance to the ball's front surface (poster depth compare). */
+  frontDist: number;
+};
+
 export type SceneCallbacks = {
   onSelectTitle: (item: StageTitle) => void;
   onHoverTitle?: (item: StageTitle) => void;
@@ -29,6 +37,12 @@ export type SceneCallbacks = {
   onSpinPrefetch?: (view: 'galaxy' | 'vault') => void;
   onSpinTrigger?: (view: 'galaxy' | 'vault') => void;
   onSpinChargeUi?: (state: SpinChargeUiState) => void;
+  /** Throttled projection of the central ball (for the mood-bubble overlay). */
+  onBallScreen?: (info: BallScreenInfo | null) => void;
+  /** Click (no drag) on the ball itself, with no poster in front of it. */
+  onBallClick?: () => void;
+  /** User started spinning (drag/wheel/arrow keys): close mood bubbles. */
+  onBallSpinStart?: () => void;
 };
 
 export type SceneViewMode = 'galaxy' | 'vault' | 'subset';
@@ -48,6 +62,8 @@ export type SceneUpdateState = {
   setChangeKind?: 'reaction' | 'home';
   /** Title whose reaction triggered a 'reaction' change (the marked poster). */
   reactionKey?: string | null;
+  /** Mood bubbles open: globe motion slows while posters stay visible. */
+  moodBubblesOpen?: boolean;
 };
 
 export type CardRecord = {

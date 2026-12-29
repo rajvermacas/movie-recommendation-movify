@@ -21,7 +21,7 @@ import {
   SPIN_PREVIOUS_SETS_KEPT,
 } from './spinRefresh';
 import { inferMoodFromGenres, moodController, moodToTheme, resolveMoodName } from './moods';
-import { blend, resolveVibeDef, themeFor, type Theme } from './themes';
+import { blend, resolveVibeDef, themeFor, withEra, type Theme } from './themes';
 import {
   categoryStateToken,
   type BecauseRef,
@@ -114,6 +114,7 @@ export function App() {
   const [vaultTitles, setVaultTitles] = useState<StageTitle[]>([]);
   const [personalised, setPersonalised] = useState<boolean | null>(null);
   const [pulseToken, setPulseToken] = useState(0);
+  const [moodOpen, setMoodOpen] = useState(false);
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [activeMood, setActiveMood] = useState<MoodName>('daylight');
 
@@ -127,6 +128,29 @@ export function App() {
   const becauseMapRef = useRef<Map<string, BecauseRef>>(new Map());
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // First visit only: one gentle pulse of the mood ball a few seconds in.
+  useEffect(() => {
+    let seen = false;
+    try {
+      seen = window.localStorage.getItem('movify-moodball-seen') === '1';
+    } catch {
+      seen = true;
+    }
+    if (seen) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const t = window.setTimeout(() => {
+      sceneApiRef.current?.pulse(0.55);
+      try {
+        window.localStorage.setItem('movify-moodball-seen', '1');
+      } catch {
+        // storage unavailable: pulse again next visit is acceptable
+      }
+    }, 3500);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const searchBtnRef = useRef<HTMLButtonElement | null>(null);
   const libraryBtnRef = useRef<HTMLButtonElement | null>(null);
 
@@ -560,15 +584,18 @@ export function App() {
   // When background AI vibes arrive for the open card, update the theme from lead + supporting vibes.
   useEffect(() => {
     if (!nav.selectedItem || !selectedVibes || selectedVibes.source !== 'ai') return;
-    const t = themeFor({
-      vibe: { lead: selectedVibes.lead, supporting: selectedVibes.supporting || [], mood: selectedVibes.mood },
-      genreIds: nav.selectedDetails?.genreIds ?? [],
-      mood: selectedVibes.mood,
-    });
+    const t = withEra(
+      themeFor({
+        vibe: { lead: selectedVibes.lead, supporting: selectedVibes.supporting || [], mood: selectedVibes.mood },
+        genreIds: nav.selectedDetails?.genreIds ?? [],
+        mood: selectedVibes.mood,
+      }),
+      nav.selectedDetails?.year ?? nav.selectedItem.year,
+    );
     const nextMood = resolveMoodName(t.mood);
     if (nextMood) setActiveMood(nextMood);
     moodController.setTheme(t);
-  }, [nav.selectedDetails?.genreIds, nav.selectedItem, selectedVibes]);
+  }, [nav.selectedDetails?.genreIds, nav.selectedDetails?.year, nav.selectedItem, selectedVibes]);
 
   const sceneMode = useMemo<'galaxy' | 'vault' | 'subset'>(() => {
     if (nav.subset.kind !== 'none') return 'subset';
@@ -626,11 +653,14 @@ export function App() {
             const domGenres = [...gCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([g]) => g);
             const vibeId = typeof args.vibe === 'string' && resolveVibeDef(args.vibe) ? args.vibe : null;
             moodController.setTheme(
-              themeFor({
-                vibe: vibeId ? { lead: vibeId, supporting: [] } : null,
-                genreIds: domGenres,
-                mood: vibeId ? undefined : { brightness: 0.5, warmth: 0.5, tension: 0.5, energy: 0.5, wonder: 0.5 },
-              }),
+              withEra(
+                themeFor({
+                  vibe: vibeId ? { lead: vibeId, supporting: [] } : null,
+                  genreIds: domGenres,
+                  mood: vibeId ? undefined : { brightness: 0.5, warmth: 0.5, tension: 0.5, energy: 0.5, wonder: 0.5 },
+                }),
+                vibeId === 'retro-80s' ? '1985' : null,
+              ),
             );
           }
           break;
@@ -919,6 +949,8 @@ export function App() {
           closeLibrary();
         } else if (browseOpen) {
           setBrowseOpen(false);
+        } else if (moodOpen) {
+          setMoodOpen(false);
         } else if (nav.selectedItem) {
           nav.closeDetail();
         } else if (
@@ -941,7 +973,7 @@ export function App() {
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [browseOpen, chat, closeLibrary, closeSearch, libraryOpen, nav, openSearch, rx, searchOpen]);
+  }, [browseOpen, chat, closeLibrary, closeSearch, libraryOpen, moodOpen, nav, openSearch, rx, searchOpen]);
 
   const currentPerson =
     nav.subset.kind === 'person' && nav.subset.stack.length > 0
@@ -1015,9 +1047,29 @@ export function App() {
           }}
           canvasRef={canvasRef}
           getScrollContainer={() => nav.detailScrollRef.current}
-          onSelectTitle={(item) => void nav.loadTitle(item)}
+          onSelectTitle={(item) => {
+            setMoodOpen(false);
+            void nav.loadTitle(item);
+          }}
           onPrefetchTitle={nav.prefetchTitle}
-          onBackgroundClick={nav.closeDetail}
+          onBackgroundClick={() => {
+            if (moodOpen) setMoodOpen(false);
+            else if (nav.selectedItem) nav.closeDetail();
+          }}
+          moodBubblesOpen={moodOpen}
+          onMoodBallClick={() => {
+            setMoodOpen((prev) => {
+              if (!prev) logDebug('moodball.open');
+              return !prev;
+            });
+          }}
+          onMoodSpinStart={() => setMoodOpen(false)}
+          onMoodPick={(bubble) => {
+            logDebug('moodball.pick', { id: bubble.id });
+            setMoodOpen(false);
+            void nav.handleSelectCategory(bubble.filter);
+          }}
+          onMoodClose={() => setMoodOpen(false)}
           onWebGLUnavailable={() => setWebglUnavailable(true)}
         />
       )}

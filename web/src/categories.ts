@@ -205,7 +205,6 @@ export const VIBE_GROUPS: readonly VibeGroupDef[] = [
     title: 'Energy & scale',
     ids: [
       'wild',
-      'epic',
       'adrenaline',
       'chaotic',
       'swagger',
