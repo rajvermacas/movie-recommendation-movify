@@ -18,6 +18,7 @@ export type TitleCard = {
   type: MediaType;
   title: string;
   year: string | null;
+  releaseDate?: string | null;
   overview: string;
   posterUrl: string | null;
   backdropUrl: string | null;
@@ -253,16 +254,24 @@ function img(base: string, path: string | null | undefined): string | null {
   return `${base}${path}`;
 }
 
+function isoDateOrNull(dateStr: string | null | undefined): string | null {
+  if (!dateStr) return null;
+  const trimmed = dateStr.trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : null;
+}
+
 function toCard(raw: z.infer<typeof rawSearchItemSchema>, forcedType?: MediaType): TitleCard | null {
   const type = forcedType ?? (raw.media_type === 'movie' || raw.media_type === 'tv' ? raw.media_type : null);
   if (!type) return null;
   const title = (type === 'movie' ? raw.title : raw.name) ?? raw.title ?? raw.name;
   if (!title) return null;
+  const rawDate = raw.release_date ?? raw.first_air_date;
   return {
     id: raw.id,
     type,
     title,
-    year: yearFromDate(raw.release_date ?? raw.first_air_date),
+    year: yearFromDate(rawDate),
+    releaseDate: isoDateOrNull(rawDate),
     overview: (raw.overview ?? '').slice(0, 600),
     posterUrl: img(IMAGE_POSTER_BASE, raw.poster_path),
     backdropUrl: img(IMAGE_BACKDROP_BASE, raw.backdrop_path),
@@ -856,11 +865,13 @@ export function createTmdbClient(options: TmdbClientOptions) {
       });
     }
 
+    const rawDate = raw.release_date ?? raw.first_air_date;
     return {
       id: raw.id,
       type,
       title,
-      year: yearFromDate(raw.release_date ?? raw.first_air_date),
+      year: yearFromDate(rawDate),
+      releaseDate: isoDateOrNull(rawDate),
       overview: (raw.overview ?? '').slice(0, 1000),
       posterUrl: img(IMAGE_POSTER_BASE, raw.poster_path),
       backdropUrl: img(IMAGE_BACKDROP_BASE, raw.backdrop_path),

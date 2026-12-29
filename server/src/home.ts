@@ -40,7 +40,7 @@ import {
   selectForView,
 } from './recommend.ts';
 import type { RecommendCache, RecommendTmdbDeps } from './recommend.ts';
-import { scoreCandidates, selectFromRanked } from './recommend-score.ts';
+import { isTitleReleased, scoreCandidates, selectFromRanked } from './recommend-score.ts';
 import type { RankedCandidate } from './recommend-score.ts';
 import type { DiscoverParams, MediaType, TitleCard, TitleDetails, TmdbKeyword } from './tools/tmdb.ts';
 import { VIBE_GENRE_FALLBACK, VIBE_KEYWORD_TERMS } from './vibes.ts';
@@ -268,7 +268,8 @@ function fetchSpecs(
   allowKidsAnimation = false,
   opts?: { page?: number; section?: 'galaxy' | 'vault'; category?: HomeCategoryFilter; vibeKeywords?: string },
 ): FetchSpec[] {
-  const cutoffYear = Number(now.toISOString().slice(0, 4)) - 2;
+  const todayIso = now.toISOString().slice(0, 10);
+  const cutoffYear = Number(todayIso.slice(0, 4)) - 2;
   const page = opts?.page ?? 1;
   const category = opts?.category;
   const specs: FetchSpec[] = [];
@@ -316,6 +317,7 @@ function fetchSpecs(
               withGenres,
               withKeywords,
               withoutGenres: excludedFor('galaxy'),
+              dateTo: todayIso,
               page,
               sortBy: 'vote_average.desc',
               limit: 8,
@@ -336,6 +338,7 @@ function fetchSpecs(
                 minVotes: galaxyMinVotes(language),
                 withGenres,
                 withoutGenres: excludedFor('galaxy'),
+                dateTo: todayIso,
                 page,
                 sortBy: 'popularity.desc',
                 limit: 8,
@@ -445,7 +448,12 @@ function buildExclusionSets(input: BuildHomeInput): {
   const titleExclusionRefs = new Set<string>(input.excludedRefs);
   const titleExclusionNames = new Set<string>(input.excludedNames);
   for (const entry of input.entries) {
-    if (entry.kind !== 'loved' && entry.kind !== 'seen' && entry.kind !== 'not_for_me') continue;
+    const isExcludedKind =
+      entry.kind === 'loved' ||
+      entry.kind === 'seen' ||
+      entry.kind === 'not_for_me' ||
+      (entry.kind === 'like' && Boolean(entry.titleRef?.trim()));
+    if (!isExcludedKind) continue;
     const parsed = parseTitleRef(entry.titleRef);
     if (parsed) titleExclusionRefs.add(`${parsed.type}:${parsed.id}`);
     else titleExclusionNames.add(normalizeExclusionName(entry.value));
@@ -680,6 +688,7 @@ async function buildHomeFeedInternal(
               category,
               getCachedVibes: input.getCachedVibes,
               cutoffYear,
+              todayIso: dayKey,
               maxPerFranchise: 2,
             });
             titles = [...titles, ...fill.items].slice(0, limit);
@@ -697,6 +706,7 @@ async function buildHomeFeedInternal(
                 category: { genreId: category.genreId, mood: null },
                 getCachedVibes: input.getCachedVibes,
                 cutoffYear,
+                todayIso: dayKey,
                 maxPerFranchise: 2,
               });
               titles = [...titles, ...fill2.items].slice(0, limit);
@@ -779,7 +789,7 @@ async function buildHomeFeedInternal(
   if (blendExtras.length > 0) {
     const bucketByKey = new Map(buckets.map((b) => [b.key, b]));
     for (const rc of blendExtras.slice(0, 60)) {
-      if (rc.clusterPenalty >= 3.0 || rc.score <= 0) continue;
+      if (rc.score <= 0) continue;
       const lang = rc.card.language ?? 'en';
       const targetKey = `galaxy:${lang}:${rc.card.type}`;
       const b = bucketByKey.get(targetKey);
@@ -889,6 +899,9 @@ async function buildHomeFeedInternal(
         return false;
       }
       if (card.rating === null) return false;
+      if (card.releaseDate || card.year) {
+        if (!isTitleReleased(card, dayKey)) return false;
+      }
       if (section === 'galaxy') {
         return card.rating >= 7.0 && card.votes >= galaxyMinVotes(bucket.language);
       }

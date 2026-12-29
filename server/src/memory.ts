@@ -303,7 +303,7 @@ export function createMemory(db: DatabaseSync) {
     lovedNames: Set<string>;
   } {
     const rows = db
-      .prepare("SELECT kind, normalized_value, title_ref FROM taste WHERE kind IN ('seen', 'not_for_me', 'loved')")
+      .prepare("SELECT kind, normalized_value, title_ref FROM taste WHERE kind IN ('seen', 'not_for_me', 'loved') OR (kind = 'like' AND title_ref IS NOT NULL)")
       .all() as Array<{ kind: string; normalized_value: string; title_ref: string | null }>;
     const seenRefs = new Set<string>();
     const seenNames = new Set<string>();
@@ -319,7 +319,7 @@ export function createMemory(db: DatabaseSync) {
       if (row.kind === 'seen') {
         if (ref) seenRefs.add(ref);
         else seenNames.add(row.normalized_value);
-      } else if (row.kind === 'loved') {
+      } else if (row.kind === 'loved' || row.kind === 'like') {
         if (ref) lovedRefs.add(ref);
         else lovedNames.add(row.normalized_value);
       } else {
