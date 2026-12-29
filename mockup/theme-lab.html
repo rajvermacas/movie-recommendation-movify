@@ -80,6 +80,27 @@
   #patternOv.pat-godrays { background: repeating-conic-gradient(from 200deg at 62% -10%, rgba(255,240,200,.10) 0deg 5deg, transparent 5deg 13deg); }
   #patternOv.pat-sheen { background: linear-gradient(105deg, transparent 32%, rgba(255,255,255,.16) 48%, rgba(255,255,255,.05) 54%, transparent 68%); background-size: 240% 100%; animation: sheenslide 9s ease-in-out infinite alternate; }
   @keyframes sheenslide { from { background-position: 130% 0; } to { background-position: -30% 0; } }
+  #patternOv.pat-lamp { background: radial-gradient(ellipse 55% 60% at 50% 26%, rgba(255,232,190,.34), rgba(255,232,190,.08) 45%, transparent 68%), linear-gradient(180deg, rgba(255,230,180,.15), transparent 34%); }
+  #patternOv.pat-horizon { background: linear-gradient(180deg, transparent 30%, rgba(255,244,214,.42) 46%, rgba(255,240,205,.24) 58%, transparent 72%), linear-gradient(180deg, transparent 68%, rgba(110,130,95,.34)); }
+  #patternOv.pat-grid-bend { background-image: repeating-linear-gradient(0deg, rgba(255,255,255,.13) 0 1px, transparent 1px 44px), repeating-linear-gradient(90deg, rgba(255,255,255,.13) 0 1px, transparent 1px 44px), repeating-linear-gradient(0deg, rgba(255,255,255,.06) 0 1px, transparent 1px 22px); }
+  /* vibe tile effect layers (same patterns, tile-local) */
+  .vt-fx { position: absolute; inset: 0; pointer-events: none; opacity: .85; }
+  .vt-fx.pat-blinds { background: repeating-linear-gradient(168deg, transparent 0 15px, rgba(0,0,0,.28) 15px 18px, rgba(255,255,255,.14) 18px 20px, transparent 20px 34px); }
+  .vt-fx.pat-fog { background: radial-gradient(ellipse 80% 46% at 30% 78%, rgba(255,255,255,.18), transparent 65%), radial-gradient(ellipse 70% 40% at 74% 30%, rgba(255,255,255,.14), transparent 60%); animation: vtFogPan 14s ease-in-out infinite alternate; }
+  @keyframes vtFogPan { from { transform: translateX(-3%); } to { transform: translateX(3%); } }
+  .vt-fx.pat-scan-grid { background-image: linear-gradient(rgba(255,255,255,.16) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.16) 1px, transparent 1px); background-size: 26px 26px; }
+  .vt-fx.pat-sheen { background: linear-gradient(105deg, transparent 32%, rgba(255,255,255,.20) 48%, transparent 68%); background-size: 240% 100%; animation: sheenslide 7s ease-in-out infinite alternate; }
+  .vt-fx.pat-bloom { background: radial-gradient(circle at 38% 38%, rgba(255,255,255,.26), transparent 45%); }
+  .vt-fx.pat-rays { background: repeating-conic-gradient(from 0deg at 50% 46%, rgba(255,255,255,.16) 0deg 7deg, transparent 7deg 16deg); animation: rayspin 60s linear infinite; }
+  .vt-fx.pat-columns { background: repeating-linear-gradient(90deg, rgba(255,255,255,.13) 0 20px, transparent 20px 58px, rgba(0,0,0,.13) 58px 62px); }
+  .vt-fx.pat-godrays { background: repeating-conic-gradient(from 200deg at 62% -10%, rgba(255,240,200,.14) 0deg 5deg, transparent 5deg 13deg); }
+  .vt-fx.pat-ripples { background-image: repeating-radial-gradient(circle at 38% 44%, transparent 0 20px, rgba(255,255,255,.12) 20px 22px); }
+  .vt-fx.pat-streaks { background: repeating-linear-gradient(97deg, transparent 0 26px, rgba(255,255,255,.16) 26px 28px, transparent 28px 52px); }
+  .vt-fx.pat-paper-grain { background: repeating-linear-gradient(0deg, rgba(0,0,0,.10) 0 2px, transparent 2px 5px); }
+  .vt-fx.pat-lamp { background: radial-gradient(ellipse 55% 62% at 50% 22%, rgba(255,232,190,.4), rgba(255,232,190,.1) 45%, transparent 68%); }
+  .vt-fx.pat-horizon { background: linear-gradient(180deg, transparent 28%, rgba(255,244,214,.5) 46%, rgba(255,240,205,.26) 58%, transparent 72%), linear-gradient(180deg, transparent 68%, rgba(110,130,95,.4)); }
+  .vt-fx.pat-grid-bend { background-image: repeating-linear-gradient(0deg, rgba(255,255,255,.18) 0 1px, transparent 1px 26px), repeating-linear-gradient(90deg, rgba(255,255,255,.18) 0 1px, transparent 1px 26px); transform: rotate(-3deg) scale(1.18); }
+  .vt-glint { position: absolute; width: 13px; height: 13px; margin: -6px 0 0 -6px; background: #fff; transform: rotate(45deg); box-shadow: 0 0 16px 5px rgba(255,255,255,.85); border-radius: 2px; pointer-events: none; }
   @keyframes shimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }
   #scanOv { z-index: 4; opacity: 0; background: linear-gradient(180deg, transparent 0%, rgba(255,255,255,.22) 49%, rgba(255,255,255,.05) 52%, transparent 56%); background-size: 100% 340px; animation: scanmove 5.5s linear infinite; }
   #scanOv.on { opacity: .8; }
@@ -162,7 +183,7 @@
   .send-btn:hover { background: var(--accent); color: var(--on-accent); }
 
   /* wall view */
-  #wallView { position: absolute; inset: 0; z-index: 40; background: var(--glass-strong); backdrop-filter: blur(26px); -webkit-backdrop-filter: blur(26px); overflow-y: auto; padding: 84px 22px 22px; scrollbar-width: thin; }
+  #wallView { position: absolute; inset: 0; z-index: 40; background: rgba(16,18,22,.94); backdrop-filter: blur(26px); -webkit-backdrop-filter: blur(26px); overflow-y: auto; padding: 84px 22px 22px; scrollbar-width: thin; }
   #wallView[hidden] { display: none; }
   .wall-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
   .wall-card { border: 0; padding: 0; border-radius: 16px; overflow: hidden; cursor: pointer; text-align: left; font: inherit; position: relative; box-shadow: 0 12px 30px rgba(0,0,0,.28); transition: transform .18s; }
@@ -179,7 +200,7 @@
   .wall-card.sel { outline: 3px solid var(--accent); outline-offset: -3px; }
 
   /* vibes wall */
-  #vibesView { position: absolute; inset: 0; z-index: 40; background: var(--glass-strong); backdrop-filter: blur(26px); -webkit-backdrop-filter: blur(26px); overflow-y: auto; padding: 84px 22px 22px; scrollbar-width: thin; }
+  #vibesView { position: absolute; inset: 0; z-index: 40; background: rgba(16,18,22,.94); backdrop-filter: blur(26px); -webkit-backdrop-filter: blur(26px); overflow-y: auto; padding: 84px 22px 22px; scrollbar-width: thin; }
   #vibesView[hidden] { display: none; }
   .vibe-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
   .vibe-tile { border: 0; padding: 0; border-radius: 18px; overflow: hidden; cursor: pointer; text-align: left; font: inherit; position: relative; height: 152px; box-shadow: 0 12px 30px rgba(0,0,0,.28); transition: transform .18s; }
@@ -291,7 +312,6 @@
           <p class="quote" id="dQuote"></p>
           <div class="actions">
             <button class="action-btn" type="button" data-kind="love" aria-pressed="false">Love it</button>
-            <button class="action-btn" type="button" data-kind="seen" aria-pressed="false">Seen it</button>
             <button class="action-btn" type="button" data-kind="not" aria-pressed="false">Not for me</button>
           </div>
           <p class="fine">Signature: <span id="dSig">—</span>. Drag to spin · scroll to zoom · click a poster.</p>

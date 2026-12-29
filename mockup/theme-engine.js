@@ -199,7 +199,7 @@
     var h = o.h;
     if (h > 36 && h < 118) {
       if (o.l < 0.45 && strict) { o.h = h < 78 ? 32 : 122; if (o.c > 0.17) o.c = 0.17; }
-      else if (o.l < 0.68 && o.c < 0.12) { o.h = h < 78 ? 30 : 124; if (o.c < 0.12) o.c = 0.12; }
+      else if (strict && o.l < 0.68 && o.c < 0.12) { o.h = h < 78 ? 30 : 124; if (o.c < 0.12) o.c = 0.12; }
     }
     return o;
   }
@@ -303,13 +303,15 @@
       primaryH = (leadV.h + warmShift * 0.5 + 360) % 360;
       var sup1 = vibes[1] || null, sup2 = vibes[2] || null;
       /* partner = lead vibe's partner, tinted toward the first support's partner */
-      var partnerTarget = (sup1 ? hueLerp(leadV.h2, sup1.v.h2, 0.5 * sup1.strength) : leadV.h2) + warmShift * 0.5;
+      var partnerTarget = (sup1 ? hueLerp(leadV.h2, sup1.v.h, 0.35 * sup1.strength) : leadV.h2) + warmShift * 0.5;
       partnerTarget = ((partnerTarget % 360) + 360) % 360;
-      /* vibe partner owns the role; genre partner only tints it (25%) */
-      partnerH = hueLerp(partnerTarget, partnerH, sup1 ? 0.18 : 0.15);
-      var accentTarget = (sup2 ? sup2.v.a : (sup1 ? sup1.v.a : leadV.a)) + warmShift * 0.3;
+      /* vibe partner owns the role; genre partner only tints it — but never through the mud band */
+      if (partnerTarget > 38 && partnerTarget < 118) partnerTarget = partnerTarget < 78 ? 34 : 122;
+      var blendedPartner = hueLerp(partnerTarget, partnerH, sup1 ? 0.18 : 0.15);
+      partnerH = (blendedPartner > 38 && blendedPartner < 118) ? partnerTarget : blendedPartner;
+      var accentTarget = (sup2 ? hueLerp(leadV.a, sup2.v.a, 0.4) : (sup1 ? hueLerp(leadV.a, sup1.v.a, 0.3) : leadV.a)) + warmShift * 0.3;
       accentH = hueLerp(accentH, ((accentTarget % 360) + 360) % 360, sup2 ? 0.5 : (sup1 ? 0.45 : 0.55));
-      if (hueDist(primaryH, partnerH) > 120) partnerH = hueLerp(primaryH, partnerH, 0.45);
+      /* vibe partners are hand-paired with their identity — never soften them away */
       vibeBand = leadV.band;
     }
     var bgBase;
@@ -334,6 +336,7 @@
     if (leadV) blobCbase = Math.max(blobCbase, Math.min(0.16 * leadV.sat, 0.23));
     var blobA = { l: isLight ? 0.63 : (leadV && leadV.band[1] < 0.35 ? 0.57 : (top.g.fam === 'horror' ? 0.57 : 0.66)), c: blobCbase * (top.g.fam === 'horror' ? 1.18 : 1), h: primaryH };
     var blobB = { l: isLight ? 0.66 : 0.63, c: blobCbase * 0.95, h: partnerH };
+    if (leadV && leadV.blobL != null) { blobA.l = leadV.blobL; blobB.l = Math.min(0.72, leadV.blobL + 0.06); }
     var blobC = { l: clamp(0.7 + WO * 0.12, 0.6, 0.85), c: clamp(blobCbase * 0.7, 0.03, 0.17), h: accentH };
     var accent2 = { l: isLight ? 0.6 : 0.7, c: clamp(blobCbase * 0.85, 0.04, 0.2), h: partnerH };
     deMud(bg1, !isLight); deMud(bg2, !isLight); deMud(bg3, !isLight);

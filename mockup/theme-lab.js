@@ -56,7 +56,11 @@
     { id: 27205, title: 'Inception', year: 2010, type: 'Film', genreIds: [28, 878, 12], genres: ['Action', 'Science Fiction', 'Adventure'], poster: null, mood: M(.24, .30, .70, .65, .80), posterColors: ['#1a2a4a', '#7ab8d9', '#e8e0c8'], ratings: [8.8, 87], note: 'Dreams folded inside dreams, built like architecture.' },
     { id: 38, title: 'Eternal Sunshine of the Spotless Mind', year: 2004, type: 'Film', genreIds: [10749, 878, 18], genres: ['Romance', 'Science Fiction', 'Drama'], poster: null, mood: M(.40, .50, .45, .40, .75), posterColors: ['#7ab8a8', '#e8d8a0', '#c94f7a'], ratings: [8.3, 93], note: 'A beach house erased memory by memory, tenderly.' },
     { id: 210577, title: 'Gone Girl', year: 2014, type: 'Film', genreIds: [53, 9648, 18], genres: ['Thriller', 'Mystery', 'Drama'], poster: null, mood: M(.26, .40, .75, .50, .30), posterColors: ['#4a5a6b', '#c9bd9a', '#a63a4a'], ratings: [8.1, 88], note: 'A marriage staged like a true-crime show, cooler than ice.' },
-    { id: 447332, title: 'A Quiet Place', year: 2018, type: 'Film', genreIds: [27, 53, 18], genres: ['Horror', 'Thriller', 'Drama'], poster: null, mood: M(.30, .50, .70, .45, .15), posterColors: ['#5e6b52', '#c9bd9a', '#333f36'], ratings: [7.5, 96], note: 'Barefoot silence on a farm where sound is death.' }
+    { id: 447332, title: 'A Quiet Place', year: 2018, type: 'Film', genreIds: [27, 53, 18], genres: ['Horror', 'Thriller', 'Drama'], poster: null, mood: M(.30, .50, .70, .45, .15), posterColors: ['#5e6b52', '#c9bd9a', '#333f36'], ratings: [7.5, 96], note: 'Barefoot silence on a farm where sound is death.' },
+    { id: 900101, title: 'Legends of the Fall', year: 1994, type: 'Film', genreIds: [18, 10749], genres: ['Drama', 'Romance'], poster: null, mood: M(.50, .75, .45, .55, .35), posterColors: ['#c9a86a', '#8a5a3a', '#5e7a6b'], ratings: [7.8, 66], note: 'Three brothers, Montana grass and a war that comes home.' },
+    { id: 900102, title: 'Django Unchained', year: 2012, type: 'Film', genreIds: [37, 18], genres: ['Western', 'Drama'], poster: null, mood: M(.44, .80, .55, .60, .20), posterColors: ['#8a4a2e', '#d8b98a', '#3a3a3a'], ratings: [8.5, 87], note: 'A freed slave, a bounty hunter and a plantation of horrors.' },
+    { id: 900103, title: 'The Revenant', year: 2015, type: 'Film', genreIds: [37, 12, 18], genres: ['Western', 'Adventure', 'Drama'], poster: null, mood: M(.34, .60, .75, .70, .15), posterColors: ['#c9d8dd', '#5e7a8a', '#8a6a4a'], ratings: [8.0, 78], note: 'Cold rivers, bear country and a man who refuses to die.' },
+    { id: 900104, title: 'Into the Wild', year: 2007, type: 'Film', genreIds: [12, 18], genres: ['Adventure', 'Drama'], poster: null, mood: M(.58, .70, .30, .60, .50), posterColors: ['#7a9a6b', '#d8c98a', '#b85a3a'], ratings: [8.1, 83], note: 'Alaska light, a bus in the wild and a life traded for freedom.' }
   );
   /* lead vibe + supports per title, and mood rechecks against what people remember */
   var VIBE_BY_TITLE = {
@@ -66,11 +70,11 @@
     9502: ['martial-arts', ['whimsical', .6]], 120467: ['whimsical', ['nostalgic', .5]],
     129: ['supernatural', ['whimsical', .6]], 335984: ['dystopian', ['bittersweet', .5]],
     122: ['epic', ['supernatural', .5]], 70523: ['time-travel', ['mystery', .6]],
-    157336: ['mind-blowing', ['space', .7], ['tearjerker', .5]], 603: ['mind-bending', ['cyberpunk', .6]],
+    157336: ['mind-blowing', ['space', .7], ['tearjerker', .5]], 603: ['cyberpunk', ['mind-bending', .6]],
     238: ['organized-crime', ['slow-burn', .4]], 1396: ['crime', ['slow-burn', .5]],
     87108: ['dystopian', ['psychological', .4]], 372058: ['bittersweet', ['love', .6]],
-    244786: ['wild', ['slow-burn', .4]], 1417: ['folk-horror', ['supernatural', .6]],
-    76341: ['revenge', ['wild', .5]], 857: ['survival', ['epic', .5]],
+    244786: ['psychological', ['slow-burn', .4]], 1417: ['folk-horror', ['supernatural', .6]],
+    76341: ['revenge', ['epic', .5]], 857: ['survival', ['epic', .5]],
     354912: ['feel-good', ['love', .5]], 429: ['survival', ['epic', .6]],
     346648: ['feel-good', ['love', .4]], 20453: ['coming-of-age', ['feel-good', .5]],
     13: ['nostalgic', ['bittersweet', .5]], 360814: ['martial-arts', ['nostalgic', .4]],
@@ -78,8 +82,10 @@
     1668: ['satire', ['feel-good', .5]], 19404: ['love', ['romantic', .6]],
     807: ['crime', ['mystery', .7]], 278: ['tearjerker', ['slow-burn', .5], ['courtroom', .3]],
     458156: ['neon-noir', ['revenge', .6]], 153: ['sexy', ['romantic', .7]],
-    27205: ['mind-blowing', ['time-travel', .6]], 38: ['mind-bending', ['romantic', .6]],
-    210577: ['psychological', ['sexy', .6], ['slow-burn', .4]], 447332: ['survival', ['claustrophobic', .6], ['slasher', .5]]
+    27205: ['mind-bending', ['time-travel', .6]], 38: ['mind-bending', ['romantic', .6]],
+    210577: ['psychological', ['sexy', .6], ['slow-burn', .4]], 447332: ['survival', ['claustrophobic', .6], ['slasher', .5]],
+    900101: ['wild', ['romantic', .6]], 900102: ['wild', ['revenge', .5]],
+    900103: ['wild', ['survival', .6]], 900104: ['wild', ['coming-of-age', .5]]
   };
   var MOOD_OVERRIDE = {
     129: M(.30, .35, .35, .50, .95), 313369: M(.36, .48, .28, .62, .80),
@@ -123,7 +129,7 @@
     sel: 0, mode: 'title', view: 'stage',
     strength: params.get('strength') || 'balanced',
     touch: params.get('touch') != null ? clamp(parseFloat(params.get('touch')) / 100, 0, 1) : 0.6,
-    playGenres: [35, 80], playMood: M(.42, .55, .55, .65, .4), playVibes: [],
+    playGenres: [35, 80], playMood: M(.42, .55, .55, .65, .4), playVibes: [], vibeFocus: params.get('vibe'),
     liveColors: {}, themeCache: {}
   };
 
@@ -145,10 +151,17 @@
     return TITLES.findIndex(function (t) { return t.slug === s; });
   }
   function posterColorsOf(t) { return state.liveColors[t.id] || t.posterColors; }
+  function vibesForTitle(t) {
+    if (!state.vibeFocus) return t.vibes;
+    var rest = t.vibes.filter(function (x) { return x.id !== state.vibeFocus; }).slice(0, 2);
+    return [{ id: state.vibeFocus, strength: 1 }].concat(rest);
+  }
   function themeForTitle(t) {
-    var key = t.id + '|' + state.strength + '|' + state.touch;
+    var key = t.id + '|' + state.strength + '|' + state.touch + '|' + (state.vibeFocus || '');
     if (!state.themeCache[key]) {
-      state.themeCache[key] = E.themeFor({ genreIds: t.genreIds, vibes: t.vibes, mood: t.moodVec, posterColors: posterColorsOf(t), posterTouch: state.touch, strength: state.strength });
+      /* in vibe view the lead vibe owns the look: poster pull is halved, genre only tints */
+      var touch = state.vibeFocus ? state.touch * 0.55 : state.touch;
+      state.themeCache[key] = E.themeFor({ genreIds: t.genreIds, vibes: vibesForTitle(t), mood: t.moodVec, posterColors: posterColorsOf(t), posterTouch: touch, strength: state.strength });
     }
     return state.themeCache[key];
   }
@@ -192,6 +205,7 @@
     var effDef = theme.effect && window.ThemeVibes ? ThemeVibes.EFFECTS[theme.effect] : null;
     var patName = effDef && effDef.pattern ? effDef.pattern : theme.signature;
     pat.className = 'on pat-' + patName;
+    pat.style.transform = patName === 'grid-bend' ? 'rotate(-2.5deg) scale(1.18)' : '';
     pat.style.setProperty('--pat-i', theme.patternIntensity.toFixed(2));
     $('scanOv').className = patName === 'scan-grid' ? 'on' : '';
     curParticleMode = effDef ? effDef.particles : null;
@@ -492,6 +506,7 @@
 
   function selectTitle(idx, opts) {
     opts = opts || {};
+    state.vibeFocus = opts.vibe || null;
     var prevSel = state.sel;
     state.sel = idx; state.mode = 'title';
     $('playBox').classList.remove('active'); $('backTitleBtn').hidden = true;
@@ -543,7 +558,7 @@
     });
   }
   function playFromUI(transitionMs) {
-    state.mode = 'play';
+    state.mode = 'play'; state.vibeFocus = null;
     $('playBox').classList.add('active'); $('backTitleBtn').hidden = false;
     state.playMood = {};
     MOOD_KEYS.forEach(function (pair) { state.playMood[pair[0]] = Number($('sl-' + pair[0]).value) / 100; });
@@ -643,25 +658,51 @@
     if (lead >= 0) return lead;
     return TITLES.findIndex(function (t) { return t.vibes.some(function (x) { return x.id === id; }); });
   }
+  var VIBE_LIGHT_POS = {
+    'crime': [50, 4], 'mystery': [74, 30], 'organized-crime': [50, 2], 'claustrophobic': [50, 52],
+    'romantic': [28, 26], 'love': [66, 24], 'sexy': [36, 18], 'wild': [50, 44],
+    'mind-bending': [64, 28], 'mind-blowing': [50, 42], 'heist': [70, 26],
+    'psychological': [24, 66], 'cyberpunk': [78, 18], 'space': [70, 22], 'supernatural': [60, 30]
+  };
   function buildVibesWall() {
     var grid = $('vibeGrid'); grid.innerHTML = '';
     var TV = window.ThemeVibes;
     TV.ORDER.forEach(function (id) {
-      var v = TV.VIBES[id], rep = repTitleForVibe(id);
-      var theme = rep >= 0 ? themeForTitle(TITLES[rep])
-        : E.themeFor({ genreIds: [18], vibes: [{ id: id, strength: 1 }], mood: M(.5, .5, .5, .5, .5), strength: state.strength });
+      var v = TV.VIBES[id], rep = repTitleForVibe(id), repT = rep >= 0 ? TITLES[rep] : null;
+      /* tile = the vibe itself leading, so light/effect/blob shape read without the label */
+      var theme = E.themeFor({
+        genreIds: repT ? repT.genreIds : [18],
+        vibes: [{ id: id, strength: 1 }].concat(repT ? repT.vibes.filter(function (x) { return x.id !== id; }).slice(0, 2) : []),
+        mood: repT ? repT.moodVec : M(.5, .5, .5, .5, .5),
+        posterColors: repT ? posterColorsOf(repT) : [], posterTouch: repT ? state.touch * 0.4 : 0,
+        strength: state.strength
+      });
       var count = TITLES.filter(function (t) { return t.vibes.some(function (x) { return x.id === id; }); }).length;
       var tile = document.createElement('button');
       tile.type = 'button'; tile.className = 'vibe-tile'; tile.dataset.vibe = id;
-      tile.style.background = 'linear-gradient(140deg,' + theme.bg1 + ',' + theme.bg2 + ' 55%,' + theme.bg3 + ')';
+      var LP = VIBE_LIGHT_POS[id] || [38, 42];
+      tile.style.background = 'radial-gradient(circle at ' + LP[0] + '% ' + LP[1] + '%, ' + rgbaColor(theme.accent2, .38) + ', transparent 55%), linear-gradient(140deg,' + theme.bg1 + ',' + theme.bg2 + ' 55%,' + theme.bg3 + ')';
       tile.style.color = theme.ink;
+      var fxPat = v.effect && TV.EFFECTS[v.effect] ? TV.EFFECTS[v.effect].pattern : null;
+      var bs = 56 * (v.blobScale || 1), bw = bs, bh = bs;
+      var brad = v.blobAmp >= 1.1 ? '62% 38% 55% 45% / 48% 55% 45% 52%' : v.blobAmp < .65 ? '50% 50% 46% 54% / 54% 46% 52% 48%' : '48% 52% 55% 45% / 55% 48% 52% 45%';
+      if (id === 'wild') { bw = bs * 1.55; bh = bs * .72; brad = '58% 42% 62% 38% / 68% 58% 42% 32%'; }
+      if (id === 'claustrophobic') { bw = bs * .82; bh = bs * .66; }
+      if (id === 'mind-blowing') { bw = bs * 1.3; bh = bs * 1.3; }
+      if (id === 'mind-bending') { brad = '50% 50% 50% 50% / 50% 50% 50% 50%'; }
+      var dur = Math.max(4, Math.min(30, 12 / (v.blobSpeed || 1))).toFixed(1);
+      var rimShadow = id === 'organized-crime'
+        ? 'inset 0 0 0 3px ' + theme.accent + ', '
+        : 'inset -8px -10px 18px rgba(0,0,0,.25), inset 6px 8px 14px rgba(255,255,255,.35), ';
       tile.innerHTML =
-        '<div class="vt-blob" style="background:linear-gradient(140deg,' + theme.blobA + ',' + theme.blobB + ');box-shadow:0 0 26px ' + theme.glow + ', inset -8px -10px 18px rgba(0,0,0,.22)"></div>' +
+        (fxPat ? '<div class="vt-fx pat-' + fxPat + '"></div>' : '') +
+        '<div class="vt-blob" style="width:' + Math.round(bw) + 'px;height:' + Math.round(bh) + 'px;border-radius:' + brad + ';animation-duration:' + dur + 's;background:linear-gradient(140deg,' + theme.blobA + ',' + theme.blobB + ');box-shadow:' + rimShadow + '0 0 26px ' + theme.glow + '"></div>' +
+        (id === 'heist' ? '<div class="vt-glint" style="left:' + LP[0] + '%;top:' + LP[1] + '%"></div>' : '') +
         '<span class="vt-name">' + v.label + '</span>' +
         '<span class="vt-sub">' + (count ? count + (count === 1 ? ' title' : ' titles') : 'in the playground') + ' · ' + theme.effect + '</span>' +
         '<div class="vt-bar" style="background:linear-gradient(90deg,' + theme.accent + ',' + theme.blobC + ')"></div>';
       tile.addEventListener('click', function () {
-        if (rep >= 0) selectTitle(rep);
+        if (rep >= 0) selectTitle(rep, { vibe: id });
         else {
           state.playVibes = [{ id: id, strength: 1 }];
           syncVibeChips();
@@ -916,11 +957,12 @@
         uPointerDir: { value: new THREE.Vector2(0, 0) },
         uBlue: { value: new THREE.Color('#5b8cff') }, uPink: { value: new THREE.Color('#ff86b8') },
         uYellow: { value: new THREE.Color('#ffc94d') }, uDeep: { value: new THREE.Color('#9bb8ff') },
+        uRim: { value: new THREE.Color('#ffc94d') }, uFold: { value: 0 },
         uAmp: { value: 1 }, uFlowSpeed: { value: 1 } };
       var blobMat = new THREE.ShaderMaterial({
         uniforms: blobU3, transparent: false,
-        vertexShader: NOISE_GLSL3 + '\nuniform float uTime; uniform float uSplash; uniform float uPointer; uniform vec2 uPointerDir; uniform float uAmp; uniform float uFlowSpeed;\nvarying vec3 vN; varying vec3 vV; varying vec3 vP; varying float vFlow;\nvec3 dispPos(vec3 p){ float t = uTime * 0.16 * uFlowSpeed; float n = (snoise(p * 0.85 + vec3(t, -t * 0.6, t * 0.4)) * 0.055 + snoise(p * 1.7 - vec3(t * 0.5, t * 0.4, -t * 0.4)) * 0.012) * uAmp; float wave = sin(p.y * 3.0 - uTime * 3.0) * uSplash * 0.07 + uSplash * 0.05; float bulge = pow(max(0.0,dot(p,normalize(vec3(uPointerDir,0.6)))),3.0) * uPointer * 0.05; return p * (2.95 + n + wave + bulge); }\nvoid main(){ vec3 p = normalize(position); vec3 up = abs(p.y) < 0.9 ? vec3(0.0,1.0,0.0) : vec3(1.0,0.0,0.0); vec3 t1 = normalize(cross(up,p)); vec3 t2 = cross(p,t1); float e = 0.012; vec3 p0 = dispPos(p), p1 = dispPos(normalize(p + t1*e)), p2 = dispPos(normalize(p + t2*e)); vec3 nrm = normalize(cross(p1-p0, p2-p0)); vFlow = snoise(p * 1.4 + vec3(uTime*0.18, -uTime*0.13, 0.0)); vP = p; vN = normalize(normalMatrix * nrm); vec4 mv = modelViewMatrix * vec4(p0,1.0); vV = -mv.xyz; gl_Position = projectionMatrix * mv; }',
-        fragmentShader: 'uniform float uTime; uniform float uSplash; uniform vec3 uBlue,uPink,uYellow,uDeep; varying vec3 vN; varying vec3 vV; varying vec3 vP; varying float vFlow;\nvoid main(){ vec3 N = normalize(vN), V = normalize(vV); float ndv = max(dot(N,V),0.0); float fres = pow(1.0 - ndv, 3.0); vec3 P = normalize(vP); vec3 fd = normalize(vec3(cos(uTime*0.07)*0.92, 0.38 + 0.18*sin(uTime*0.11), sin(uTime*0.07)*0.35)); float s = dot(P, fd) + 0.08*sin(uTime*0.20 + P.y*1.6 - P.x*1.2); vec3 inner = mix(uBlue, uPink, smoothstep(-0.72, 0.82, s)); float yd = dot(P, normalize(vec3(0.25, 0.90, 0.45))); inner = mix(inner, uYellow, smoothstep(0.88, 0.99, yd) * 0.28); vec3 L1 = normalize(vec3(-0.5,0.85,0.7)); float ndl = max(dot(N,L1),0.0); vec3 col = inner * (0.70 + 0.42*ndl); vec3 rim = mix(uBlue, uPink, clamp(0.5 + 0.5*s + fres*0.4, 0.0, 1.0)); rim = mix(rim, vec3(1.0), 0.18); col = mix(col, rim, fres * 0.38); vec3 L2 = normalize(vec3(0.75,0.3,0.55)); vec3 H1 = normalize(L1+V), H2 = normalize(L2+V); col += vec3(1.0) * (pow(max(dot(N,H1),0.0), 260.0)*0.65 + pow(max(dot(N,H1),0.0), 22.0)*0.06); col += uYellow * pow(max(dot(N,H2),0.0), 60.0) * 0.12; col += uPink * fres * uSplash * 0.18; gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0); }'
+        vertexShader: NOISE_GLSL3 + '\nuniform float uTime; uniform float uSplash; uniform float uPointer; uniform vec2 uPointerDir; uniform float uAmp; uniform float uFlowSpeed; uniform float uFold;\nvarying vec3 vN; varying vec3 vV; varying vec3 vP; varying float vFlow;\nvec3 dispPos(vec3 p){ vec3 mp = mix(p, vec3(abs(p.x), p.y, p.z), uFold); float t = uTime * 0.16 * uFlowSpeed; float n = (snoise(mp * 0.85 + vec3(t, -t * 0.6, t * 0.4)) * 0.055 + snoise(mp * 1.7 - vec3(t * 0.5, t * 0.4, -t * 0.4)) * 0.012) * uAmp; float wave = sin(mp.y * 3.0 - uTime * 3.0) * uSplash * 0.07 + uSplash * 0.05; float bulge = pow(max(0.0,dot(mp,normalize(vec3(uPointerDir,0.6)))),3.0) * uPointer * 0.05; return mp * (2.95 + n + wave + bulge); }\nvoid main(){ vec3 p = normalize(position); vec3 up = abs(p.y) < 0.9 ? vec3(0.0,1.0,0.0) : vec3(1.0,0.0,0.0); vec3 t1 = normalize(cross(up,p)); vec3 t2 = cross(p,t1); float e = 0.012; vec3 p0 = dispPos(p), p1 = dispPos(normalize(p + t1*e)), p2 = dispPos(normalize(p + t2*e)); vec3 nrm = normalize(cross(p1-p0, p2-p0)); vFlow = snoise(p * 1.4 + vec3(uTime*0.18, -uTime*0.13, 0.0)); vP = p; vN = normalize(normalMatrix * nrm); vec4 mv = modelViewMatrix * vec4(p0,1.0); vV = -mv.xyz; gl_Position = projectionMatrix * mv; }',
+        fragmentShader: 'uniform float uTime; uniform float uSplash; uniform vec3 uBlue,uPink,uYellow,uDeep,uRim; varying vec3 vN; varying vec3 vV; varying vec3 vP; varying float vFlow;\nvoid main(){ vec3 N = normalize(vN), V = normalize(vV); float ndv = max(dot(N,V),0.0); float fres = pow(1.0 - ndv, 3.0); vec3 P = normalize(vP); vec3 fd = normalize(vec3(cos(uTime*0.07)*0.92, 0.38 + 0.18*sin(uTime*0.11), sin(uTime*0.07)*0.35)); float s = dot(P, fd) + 0.08*sin(uTime*0.20 + P.y*1.6 - P.x*1.2); vec3 inner = mix(uBlue, uPink, smoothstep(-1.0, 0.7, s)); float yd = dot(P, normalize(vec3(0.25, 0.90, 0.45))); inner = mix(inner, uYellow, smoothstep(0.88, 0.99, yd) * 0.28); vec3 L1 = normalize(vec3(-0.5,0.85,0.7)); float ndl = max(dot(N,L1),0.0); vec3 col = inner * (0.70 + 0.42*ndl); vec3 rim = mix(uBlue, uPink, clamp(0.5 + 0.5*s + fres*0.4, 0.0, 1.0)); rim = mix(rim, uRim, 0.4); rim = mix(rim, vec3(1.0), 0.12); col = mix(col, rim, fres * 0.42); vec3 L2 = normalize(vec3(0.75,0.3,0.55)); vec3 H1 = normalize(L1+V), H2 = normalize(L2+V); col += vec3(1.0) * (pow(max(dot(N,H1),0.0), 260.0)*0.65 + pow(max(dot(N,H1),0.0), 22.0)*0.06); col += uYellow * pow(max(dot(N,H2),0.0), 60.0) * 0.12; col += uPink * fres * uSplash * 0.18; gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0); }'
       });
       blobMesh3 = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 24), blobMat);
       blobMesh3.scale.setScalar(.82);
@@ -1037,6 +1079,7 @@
     blobU3.uPink.value.set(theme.blobB);
     blobU3.uYellow.value.set(theme.blobC);
     blobU3.uDeep.value.set(theme.accent2);
+    blobU3.uRim.value.set(theme.accent);
     halo3.material.color.set(theme.accent2);
     dust3.forEach(function (p) { p.material.color.set(theme.particle); });
     cards3.forEach(function (c) { c.shMat.color.set(theme.accent2); });
@@ -1076,13 +1119,15 @@
     if (theme.effect === 'tight') pulse3 = .93 + .07 * Math.sin(elapsed3 * .55);
     if (theme.effect === 'burst') pulse3 = 1 + .05 * Math.sin(elapsed3 * .4);
     if (theme.effect === 'heartbeat' || theme.signature === 'heartbeat') pulse3 *= 1 + .03 * Math.pow(Math.max(Math.sin(elapsed3 * 1.7), 0), 3);
+    if (theme.vibe === 'wild') pulse3 = 1 + .05 * Math.sin(elapsed3 * 2.4) + .035 * Math.sin(elapsed3 * 5.1 + 1.3); /* breathing, galloping */
+    blobU3.uFold.value += ((theme.effect === 'fold' ? 1 : 0) - blobU3.uFold.value) * Math.min(1, dt * 2);
     blobMesh3.scale.setScalar(.82 * (theme.blobScale || 1) * pulse3);
     blobMesh3.quaternion.copy(globeQuat3);
     var hs = 11 * (theme.effect === 'burst' ? 1.25 + .18 * Math.sin(elapsed3 * .4) : 1);
     halo3.scale.set(hs, hs, 1);
     halo3.material.opacity = .45 + (theme.effect === 'burst' ? .15 * Math.sin(elapsed3 * .4) : 0);
-    if (theme.effect === 'hue-cycle' && blobBase3) {
-      var off = Math.sin(elapsed3 * .22) * 48;
+    if ((theme.effect === 'hue-cycle' || theme.effect === 'fold') && blobBase3) {
+      var off = theme.effect === 'fold' ? 70 * Math.sin(elapsed3 * .16) - 10 : Math.sin(elapsed3 * .22) * 48;
       function setFromOklch(uniform, base, deg) {
         var c = I.oklchToRgb255({ l: base.l, c: base.c, h: (base.h + deg + 360) % 360 });
         uniform.value.setRGB(c[0] / 255, c[1] / 255, c[2] / 255);
