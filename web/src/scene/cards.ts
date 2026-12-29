@@ -293,6 +293,8 @@ export class PosterCardManager {
     this.uploadsThisFrame += 1;
     this.paintedCount += 1;
     rec.awaitingPaint = false;
+    // Only painted posters are clickable, so refresh the pick list now.
+    this.rebuildActiveMeshes();
     rec.texReady = true;
   }
 
