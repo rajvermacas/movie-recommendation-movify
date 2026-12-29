@@ -10,12 +10,25 @@ export type VaultBadgePos = {
   visible: boolean;
 };
 
+export type SpinChargeUiState = {
+  charge: number;
+  x: number;
+  y: number;
+  radiusPx: number;
+  visible: boolean;
+};
+
 export type SceneCallbacks = {
   onSelectTitle: (item: StageTitle) => void;
   onHoverTitle?: (item: StageTitle) => void;
   onBackgroundClick: () => void;
   onVaultBadges?: (badges: VaultBadgePos[]) => void;
   getScrollContainer?: () => HTMLElement | null;
+  /** Spin-to-refresh: enabled only in Galaxy/Vault with nothing open. */
+  isSpinEnabled?: () => boolean;
+  onSpinPrefetch?: (view: 'galaxy' | 'vault') => void;
+  onSpinTrigger?: (view: 'galaxy' | 'vault') => void;
+  onSpinChargeUi?: (state: SpinChargeUiState) => void;
 };
 
 export type SceneViewMode = 'galaxy' | 'vault' | 'subset';
@@ -28,6 +41,8 @@ export type SceneUpdateState = {
   chatOpen: boolean;
   reactions: Record<string, TitleReactionState>;
   subsetFocusToken?: number;
+  /** Incremented when titles arrive via spin-refresh / New picks / Previous picks. */
+  waveSwapToken?: number;
 };
 
 export type CardRecord = {
@@ -56,6 +71,11 @@ export type CardRecord = {
   scale: number;
   hasRealPoster: boolean;
   posterUrlAttempted: string | null;
+  // Wave-swap flip visuals (1 = untouched)
+  swapScaleFactor: number;
+  swapOpacityFactor: number;
+  swapYawExtra: number;
+  swapFlipping: boolean;
 };
 
 export type LayoutMetrics = {

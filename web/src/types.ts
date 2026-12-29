@@ -27,6 +27,12 @@ export type HomeResponse = {
   personalised: boolean;
 };
 
+export type FreshResponse = {
+  titles: HomeTitle[];
+  personalised: boolean;
+  recycled: boolean;
+};
+
 export type RatingScore = {
   source: 'imdb' | 'rt' | 'rt_audience' | 'metacritic' | 'letterboxd';
   label: string;

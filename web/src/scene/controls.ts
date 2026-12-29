@@ -18,6 +18,8 @@ export type ControlsDeps = {
   onSelectTitle: (item: StageTitle) => void;
   onHoverTitle?: (item: StageTitle) => void;
   onBackgroundClick: () => void;
+  /** Absolute angle (rad) travelled by direct user input only. */
+  onUserSpinAngle?: (angleAbsRad: number) => void;
 };
 
 const ARROW_KEYS = new Set([
@@ -184,7 +186,7 @@ export class GlobeControls {
       const key = this.hits[i].object.userData.key as string | undefined;
       if (!key) continue;
       const c = this.deps.getCardByKey(key);
-      if (c && c.targetOpacity > 0.3 && c.op > 0.25) return key;
+      if (c && !c.swapFlipping && c.targetOpacity > 0.3 && c.op > 0.25) return key;
     }
     return null;
   }
@@ -215,6 +217,7 @@ export class GlobeControls {
       this.velPitch += (wantPitchVel - this.velPitch) * kk;
       this.velDist += (wantDistVel - this.velDist) * kk;
       this.applyScreenDelta(this.velRot * realDt, this.velPitch * realDt);
+      this.deps.onUserSpinAngle?.(Math.hypot(this.velRot * realDt, this.velPitch * realDt));
       this.targetDist = this.clampDist(this.targetDist + this.velDist * realDt);
     } else if (!this.dragging && !this.pinching && nowMs - this.lastInputAt > 120) {
       if (this.velRot !== 0 || this.velPitch !== 0) {
@@ -357,6 +360,7 @@ export class GlobeControls {
     const dYaw = dx * 0.0052;
     const dPitch = dy * 0.0052;
     this.applyScreenDelta(dYaw, dPitch);
+    this.deps.onUserSpinAngle?.(Math.hypot(dYaw, dPitch));
     this.velRot = this.velRot * 0.65 + Math.max(-3.5, Math.min(3.5, dYaw / dtEv)) * 0.35;
     this.velPitch = this.velPitch * 0.65 + Math.max(-3, Math.min(3, dPitch / dtEv)) * 0.35;
     this.releasePanelFocus();
@@ -428,6 +432,7 @@ export class GlobeControls {
     } else {
       // Exact mockup sensitivity; no own inertia on wheel
       this.applyScreenDelta(-dx * 0.0022, -dy * 0.0022);
+      this.deps.onUserSpinAngle?.(Math.hypot(dx * 0.0022, dy * 0.0022));
       this.velRot = 0;
       this.velPitch = 0;
     }

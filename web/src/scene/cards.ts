@@ -62,6 +62,23 @@ export class PosterCardManager {
   private fontReadyApplied = false;
   private disposed = false;
 
+  private pendingSwaps: Array<{
+    index: number;
+    item: StageTitle;
+    image: HTMLImageElement | null;
+    ready: boolean;
+    flipping: boolean;
+    flipT: number;
+    swapped: boolean;
+    scheduledAt: number;
+  }> = [];
+  private waveMode: SceneViewMode = 'galaxy';
+  private waveCompY = 1;
+  private waveCount = 0;
+  private waveReduced = false;
+  private waveElapsed = 0;
+  private onWaveDone: (() => void) | null = null;
+
   private scratch = new THREE.Vector3();
   private scratch2 = new THREE.Vector3();
   private badgeRects: Array<{ x: number; y: number; hw: number; hh: number }> = [];
@@ -90,6 +107,7 @@ export class PosterCardManager {
   }
 
   syncCards(titles: StageTitle[], mode: SceneViewMode, compY: number): void {
+    this.cancelWaveSwap();
     const desiredKeys = new Set(titles.map((t) => t.key));
     const keepUrls = new Set<string>();
 
@@ -169,6 +187,10 @@ export class PosterCardManager {
           scale: 1,
           hasRealPoster: false,
           posterUrlAttempted: null,
+          swapScaleFactor: 1,
+          swapOpacityFactor: 1,
+          swapYawExtra: 0,
+          swapFlipping: false,
         };
         this.cards.set(item.key, rec);
       } else {
@@ -215,6 +237,187 @@ export class PosterCardManager {
     this.badgeRects = nextList.map(() => ({ x: 0, y: 0, hw: 0, hh: 0 }));
     this.badgePayload = [];
     this.lastBadgeSignature = '';
+  }
+
+  get hasPendingWave(): boolean {
+    return this.pendingSwaps.length > 0;
+  }
+
+  cancelWaveSwap(): void {
+    this.pendingSwaps = [];
+    this.onWaveDone = null;
+    for (const c of this.list) {
+      c.swapScaleFactor = 1;
+      c.swapOpacityFactor = 1;
+      c.swapYawExtra = 0;
+      c.swapFlipping = false;
+    }
+  }
+
+  /**
+   * Wave swap for spin-refresh: keep every mesh in place (never a blank
+   * globe), preload+decode each new poster first, then swap the slot when
+   * it is at the back/edge of the sphere or via a fast flip in a staggered
+   * wave. Reduced motion = a simple fade dip instead of a flip.
+   */
+  beginWaveSwap(
+    titles: StageTitle[],
+    mode: SceneViewMode,
+    compY: number,
+    reduced: boolean,
+    onDone?: () => void,
+  ): void {
+    this.cancelWaveSwap();
+    this.waveMode = mode;
+    this.waveCompY = compY;
+    this.waveReduced = reduced;
+    this.waveElapsed = 0;
+    this.waveCount = titles.length;
+    this.onWaveDone = onDone ?? null;
+    const startedAt = performance.now();
+    const slots = Math.min(this.list.length, titles.length);
+    for (let i = 0; i < slots; i++) {
+      const rec = this.list[i];
+      const item = titles[i];
+      if (!item || rec.key === item.key) continue;
+      const slot: (typeof this.pendingSwaps)[number] = {
+        index: i,
+        item,
+        image: null,
+        ready: false,
+        flipping: false,
+        flipT: 0,
+        swapped: false,
+        scheduledAt: startedAt + 120 + i * 45,
+      };
+      this.pendingSwaps.push(slot);
+      const url = toW342PosterUrl(item.posterUrl);
+      if (!url) {
+        slot.ready = true;
+      } else {
+        const cached = this.posterLoader.getCached(item.posterUrl);
+        if (cached) {
+          slot.image = cached;
+          slot.ready = true;
+        } else {
+          void this.posterLoader
+            .load(`wave:${i}`, item.posterUrl, 0)
+            .then(async (res) => {
+              if (this.disposed || !this.pendingSwaps.includes(slot)) return;
+              if (res.status === 'loaded') {
+                slot.image = res.image;
+                // Ensure the bitmap is decoded before it is ever painted.
+                try {
+                  await res.image.decode();
+                } catch {
+                  // drawImage of a loaded image still works.
+                }
+                if (this.disposed || !this.pendingSwaps.includes(slot)) return;
+              }
+              slot.ready = true;
+            })
+            .catch(() => {
+              slot.ready = true;
+            });
+        }
+      }
+    }
+    // Tail slots beyond the overlap (count changed) are reconciled by the
+    // normal sync the scene runs when the wave completes.
+    if (this.pendingSwaps.length === 0) {
+      const done = this.onWaveDone;
+      this.onWaveDone = null;
+      done?.();
+    }
+  }
+
+  private applySlotSwap(rec: CardRecord, item: StageTitle, image: HTMLImageElement | null): void {
+    this.cards.delete(rec.key);
+    rec.key = item.key;
+    rec.item = item;
+    rec.mesh.userData.key = item.key;
+    this.cards.set(item.key, rec);
+    assignCardPosition(rec, rec.index, Math.max(this.waveCount, this.list.length), this.waveMode, this.waveCompY);
+    const url = toW342PosterUrl(item.posterUrl);
+    rec.posterUrlAttempted = url;
+    if (image) {
+      paintPosterImage(rec.ctx, image);
+      rec.hasRealPoster = true;
+    } else {
+      paintPosterPlaceholder(rec.ctx, item, rec.index);
+      rec.hasRealPoster = false;
+      // Let the post-wave reconcile sync retry the poster load.
+      rec.posterUrlAttempted = null;
+    }
+    rec.tex.needsUpdate = true;
+  }
+
+  private processWave(realDt: number): void {
+    if (this.pendingSwaps.length === 0) return;
+    this.waveElapsed += realDt;
+    const now = performance.now();
+    const FLIP_SECONDS = this.waveReduced ? 0.3 : 0.26;
+    let allDone = true;
+    for (const slot of this.pendingSwaps) {
+      if (slot.swapped) continue;
+      allDone = false;
+      const rec = this.list[slot.index];
+      if (!rec) {
+        slot.swapped = true;
+        continue;
+      }
+      rec.index = slot.index;
+      if (!slot.ready) continue;
+      const atBackOrEdge = rec.haze >= 0.58 || rec.mesh.position.z < -2.5;
+      if (!slot.flipping) {
+        if (atBackOrEdge) {
+          this.applySlotSwap(rec, slot.item, slot.image);
+          slot.swapped = true;
+          rec.swapScaleFactor = 1;
+          rec.swapOpacityFactor = 1;
+          rec.swapYawExtra = 0;
+          continue;
+        }
+        if (now >= slot.scheduledAt) {
+          slot.flipping = true;
+          slot.flipT = 0;
+          rec.swapFlipping = true;
+        } else {
+          continue;
+        }
+      }
+      if (slot.flipping) {
+        slot.flipT += realDt / FLIP_SECONDS;
+        const p = Math.min(1, slot.flipT);
+        const dip = Math.sin(Math.PI * p);
+        if (this.waveReduced) {
+          rec.swapOpacityFactor = 1 - 0.85 * dip;
+          rec.swapScaleFactor = 1;
+          rec.swapYawExtra = 0;
+        } else {
+          rec.swapScaleFactor = 1 - 0.82 * dip;
+          rec.swapOpacityFactor = 1 - 0.35 * dip;
+          rec.swapYawExtra = dip * 0.9;
+        }
+        if (p >= 0.5 && rec.key !== slot.item.key) {
+          this.applySlotSwap(rec, slot.item, slot.image);
+        }
+        if (p >= 1) {
+          slot.swapped = true;
+          slot.flipping = false;
+          rec.swapFlipping = false;
+          rec.swapScaleFactor = 1;
+          rec.swapOpacityFactor = 1;
+          rec.swapYawExtra = 0;
+        }
+      }
+    }
+    if (allDone || this.pendingSwaps.every((s) => s.swapped)) {
+      this.pendingSwaps = [];
+      const done = this.onWaveDone;
+      this.onWaveDone = null;
+      done?.();
+    }
   }
 
   refreshIntroStarts(compY: number): void {
@@ -298,7 +501,9 @@ export class PosterCardManager {
     pointerSmooth: THREE.Vector2;
     reactions: Record<string, TitleReactionState>;
     mood: MoodSample;
+    reduced?: boolean;
   }): void {
+    this.processWave(params.realDt);
     const kPos = 1 - Math.exp(-5.5 * params.realDt);
     const kVis = 1 - Math.exp(-6 * params.realDt);
     const kHover = 1 - Math.exp(-11 * params.realDt);
@@ -321,7 +526,8 @@ export class PosterCardManager {
         params.posterScaleBase *
         c.targetScale *
         (0.35 + 0.65 * introEase) *
-        (1 + c.hover * 0.08);
+        (1 + c.hover * 0.08) *
+        (c.swapScaleFactor ?? 1);
       c.scale += (ts - c.scale) * kHover;
       c.mesh.scale.setScalar(Math.max(0.001, c.scale));
       c.mesh.visible = c.op > 0.01;
@@ -329,13 +535,14 @@ export class PosterCardManager {
       const yaw =
         c.targetYaw * (1 - c.hover * 0.85) +
         Math.sin(params.elapsed * 0.4 + c.bobPhase) * 0.02 * (1 - c.hover) +
-        (isHovered ? params.pointerSmooth.x * 0.1 * c.hover : 0);
+        (isHovered ? params.pointerSmooth.x * 0.1 * c.hover : 0) +
+        (c.swapYawExtra ?? 0);
       c.mesh.rotation.set(
         isHovered ? -params.pointerSmooth.y * 0.08 * c.hover : 0,
         yaw,
         Math.sin(params.elapsed * 0.35 + c.bobPhase) * 0.015,
       );
-      c.material.opacity = c.op;
+      c.material.opacity = c.op * (c.swapOpacityFactor ?? 1);
 
       const rr = params.reactions[c.key];
       const bright = 1 + c.haze * 0.3 * (1 - c.hover);

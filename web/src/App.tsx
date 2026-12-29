@@ -12,12 +12,18 @@ import type {
   TasteEntry,
 } from './types';
 import { titleKey } from './types';
-import { ApiError, fetchHealth, fetchHome, fetchTaste } from './api';
+import { ApiError, fetchFreshHome, fetchHealth, fetchHome, fetchTaste } from './api';
+import type { FreshResponse } from './types';
+import {
+  SPIN_EXCLUDE_CAP,
+  SPIN_PREVIOUS_BUTTON_MS,
+  SPIN_PREVIOUS_SETS_KEPT,
+} from './spinRefresh';
 import { inferMoodFromGenres, moodController, resolveMoodName } from './moods';
 import { useReactions, EMPTY_REACTION } from './hooks/useReactions';
 import { useNavigation } from './hooks/useNavigation';
 import { useChat } from './hooks/useChat';
-import { StageCanvas } from './components/StageCanvas';
+import { StageCanvas, type StageSceneApi } from './components/StageCanvas';
 import { FallbackGrid } from './components/FallbackGrid';
 import { TopBar } from './components/TopBar';
 import { TitleCard } from './components/TitleCard';
@@ -102,11 +108,50 @@ export function App() {
   const pendingHomeRef = useRef<HomeResponse | null>(null);
   const inSubsetRef = useRef(false);
 
-  const applyHomePayload = useCallback((homeRes: HomeResponse) => {
-    setGalaxyTitles(homeRes.galaxy.slice(0, 24).map(homeToStage));
-    setVaultTitles(homeRes.vault.slice(0, 14).map(homeToStage));
-    setPersonalised(Boolean(homeRes.personalised));
+  // Spin-to-refresh session state (separate lists per view).
+  const [waveSwapToken, setWaveSwapToken] = useState(0);
+  const [spinStatus, setSpinStatus] = useState<string | null>(null);
+  const [showPreviousPicks, setShowPreviousPicks] = useState(false);
+  const [spinRefreshing, setSpinRefreshing] = useState(false);
+  const shownRef = useRef<{ galaxy: string[]; vault: string[] }>({ galaxy: [], vault: [] });
+  const roundRef = useRef<{ galaxy: number; vault: number }>({ galaxy: 0, vault: 0 });
+  const previousSetsRef = useRef<{ galaxy: StageTitle[][]; vault: StageTitle[][] }>({
+    galaxy: [],
+    vault: [],
+  });
+  const prefetchRef = useRef<{
+    view: 'galaxy' | 'vault';
+    promise: Promise<FreshResponse>;
+    round: number;
+  } | null>(null);
+  const spinRefreshingRef = useRef(false);
+  const spinEnabledRef = useRef(false);
+  const sceneApiRef = useRef<StageSceneApi | null>(null);
+  const spinStatusTimerRef = useRef<number | null>(null);
+  const previousTimerRef = useRef<number | null>(null);
+  const galaxyTitlesRef = useRef<StageTitle[]>([]);
+  const vaultTitlesRef = useRef<StageTitle[]>([]);
+  const activeViewRef = useRef<'galaxy' | 'vault'>('galaxy');
+  galaxyTitlesRef.current = galaxyTitles;
+  vaultTitlesRef.current = vaultTitles;
+
+  const addShown = useCallback((view: 'galaxy' | 'vault', titles: readonly StageTitle[]) => {
+    const arr = shownRef.current[view];
+    for (const t of titles) {
+      if (!arr.includes(t.key)) arr.push(t.key);
+    }
+    while (arr.length > SPIN_EXCLUDE_CAP) arr.shift();
   }, []);
+
+  const applyHomePayload = useCallback((homeRes: HomeResponse) => {
+    const galaxy = homeRes.galaxy.slice(0, 24).map(homeToStage);
+    const vault = homeRes.vault.slice(0, 14).map(homeToStage);
+    addShown('galaxy', galaxy);
+    addShown('vault', vault);
+    setGalaxyTitles(galaxy);
+    setVaultTitles(vault);
+    setPersonalised(Boolean(homeRes.personalised));
+  }, [addShown]);
 
   const scheduleHomeRefresh = useCallback(() => {
     if (homeTimerRef.current !== null) {
@@ -163,6 +208,130 @@ export function App() {
   const rx = useReactions(scheduleHomeRefresh);
 
   inSubsetRef.current = nav.subset.kind !== 'none';
+  activeViewRef.current = nav.activeView;
+  const spinEnabledNow =
+    nav.subset.kind === 'none' && !nav.selectedItem && !searchOpen && !libraryOpen;
+  spinEnabledRef.current = spinEnabledNow;
+
+  const showSpinStatus = useCallback((message: string) => {
+    setSpinStatus(message);
+    if (spinStatusTimerRef.current !== null) window.clearTimeout(spinStatusTimerRef.current);
+    spinStatusTimerRef.current = window.setTimeout(() => setSpinStatus(null), 4500);
+  }, []);
+
+  const startFreshFetch = useCallback((view: 'galaxy' | 'vault'): Promise<FreshResponse> => {
+    roundRef.current[view] += 1;
+    const round = roundRef.current[view];
+    const exclude = [...shownRef.current[view]];
+    return fetchFreshHome(view, round, exclude);
+  }, []);
+
+  const handleSpinPrefetch = useCallback(
+    (view: 'galaxy' | 'vault') => {
+      if (spinRefreshingRef.current || !spinEnabledRef.current) return;
+      if (prefetchRef.current?.view === view) return;
+      const promise = startFreshFetch(view);
+      prefetchRef.current = { view, promise, round: roundRef.current[view] };
+      promise.catch(() => {
+        if (prefetchRef.current?.promise === promise) prefetchRef.current = null;
+      });
+    },
+    [startFreshFetch],
+  );
+
+  const applySpinRefresh = useCallback(
+    async (view: 'galaxy' | 'vault') => {
+      if (spinRefreshingRef.current || !spinEnabledRef.current) return;
+      spinRefreshingRef.current = true;
+      setSpinRefreshing(true);
+      sceneApiRef.current?.resetSpinCharge();
+      const prefetched = prefetchRef.current?.view === view ? prefetchRef.current : null;
+      prefetchRef.current = null;
+      try {
+        const data = await (prefetched?.promise ?? startFreshFetch(view));
+        if (!data.titles || data.titles.length === 0) throw new Error('No fresh titles.');
+        const cap = view === 'galaxy' ? 24 : 14;
+        const newTitles = data.titles.slice(0, cap).map(homeToStage);
+        const prevTitles = view === 'galaxy' ? galaxyTitlesRef.current : vaultTitlesRef.current;
+        if (prevTitles.length > 0) {
+          previousSetsRef.current[view] = [
+            ...previousSetsRef.current[view],
+            prevTitles,
+          ].slice(-SPIN_PREVIOUS_SETS_KEPT);
+        }
+        addShown(view, newTitles);
+        setPersonalised(Boolean(data.personalised));
+        if (view === 'galaxy') setGalaxyTitles(newTitles);
+        else setVaultTitles(newTitles);
+        setWaveSwapToken((n) => n + 1);
+        showSpinStatus(
+          data.recycled
+            ? "You've seen most of these; bringing some back"
+            : 'Fresh picks',
+        );
+        setShowPreviousPicks(true);
+        if (previousTimerRef.current !== null) window.clearTimeout(previousTimerRef.current);
+        previousTimerRef.current = window.setTimeout(
+          () => setShowPreviousPicks(false),
+          SPIN_PREVIOUS_BUTTON_MS,
+        );
+      } catch {
+        // Keep the current cards; say so calmly. Charge has already reset.
+        showSpinStatus("Couldn't fetch fresh picks — your current posters stayed put.");
+      } finally {
+        spinRefreshingRef.current = false;
+        setSpinRefreshing(false);
+        sceneApiRef.current?.resetSpinCharge();
+      }
+    },
+    [addShown, showSpinStatus, startFreshFetch],
+  );
+
+  const handlePreviousPicks = useCallback(() => {
+    if (!spinEnabledRef.current) return;
+    const view = activeViewRef.current;
+    const stack = previousSetsRef.current[view];
+    const prev = stack[stack.length - 1];
+    if (!prev) return;
+    previousSetsRef.current[view] = stack.slice(0, -1);
+    addShown(view, prev);
+    if (view === 'galaxy') setGalaxyTitles(prev);
+    else setVaultTitles(prev);
+    setWaveSwapToken((n) => n + 1);
+    showSpinStatus('Previous picks');
+    setShowPreviousPicks(false);
+    if (previousTimerRef.current !== null) window.clearTimeout(previousTimerRef.current);
+  }, [addShown, showSpinStatus]);
+
+  const isSpinEnabled = useCallback(() => spinEnabledRef.current, []);
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    (window as unknown as Record<string, unknown>).__movifyAppDebug = () => ({
+      shown: { galaxy: [...shownRef.current.galaxy], vault: [...shownRef.current.vault] },
+      rounds: { ...roundRef.current },
+      previous: {
+        galaxy: previousSetsRef.current.galaxy.length,
+        vault: previousSetsRef.current.vault.length,
+      },
+      refreshing: spinRefreshingRef.current,
+      prefetch: prefetchRef.current
+        ? { view: prefetchRef.current.view, round: prefetchRef.current.round }
+        : null,
+      enabled: spinEnabledRef.current,
+      waveSwapToken,
+    });
+    return () => {
+      delete (window as unknown as Record<string, unknown>).__movifyAppDebug;
+    };
+  }, [waveSwapToken]);
+
+  useEffect(() => {
+    return () => {
+      if (spinStatusTimerRef.current !== null) window.clearTimeout(spinStatusTimerRef.current);
+      if (previousTimerRef.current !== null) window.clearTimeout(previousTimerRef.current);
+    };
+  }, []);
 
   // Apply deferred home refresh as soon as user returns from chat/person to Galaxy or Vault
   useEffect(() => {
@@ -561,6 +730,13 @@ export function App() {
           reactions={rx.reactions}
           subsetFocusToken={nav.subsetFocusToken}
           pulseToken={pulseToken}
+          waveSwapToken={waveSwapToken}
+          isSpinEnabled={isSpinEnabled}
+          onSpinPrefetch={handleSpinPrefetch}
+          onSpinTrigger={(view) => void applySpinRefresh(view)}
+          onSceneApi={(api) => {
+            sceneApiRef.current = api;
+          }}
           canvasRef={canvasRef}
           getScrollContainer={() => nav.detailScrollRef.current}
           onSelectTitle={(item) => void nav.loadTitle(item)}
@@ -597,6 +773,12 @@ export function App() {
                 Dismiss
               </button>
             )}
+          </div>
+        )}
+
+        {spinStatus && (
+          <div className="spin-status" role="status" aria-live="polite">
+            {spinStatus}
           </div>
         )}
 
@@ -637,6 +819,11 @@ export function App() {
           hasChatMessages={chat.chatMessages.length > 0}
           fallbackMode={webglUnavailable}
           personalised={personalised}
+          showNewPicks={spinEnabledNow}
+          newPicksDisabled={spinRefreshing}
+          showPreviousPicks={showPreviousPicks && spinEnabledNow}
+          onNewPicks={() => void applySpinRefresh(activeViewRef.current)}
+          onPreviousPicks={handlePreviousPicks}
           onDraftChange={chat.setChatDraft}
           onSubmit={(t) => void chat.sendChatMessage(t)}
           onOpenChat={() => {

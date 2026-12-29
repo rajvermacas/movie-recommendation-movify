@@ -1,5 +1,6 @@
 import type {
   AgentEvent,
+  FreshResponse,
   HealthResponse,
   HomeResponse,
   LibraryItem,
@@ -57,6 +58,21 @@ export async function fetchHealth(signal?: AbortSignal): Promise<HealthResponse>
 
 export async function fetchHome(signal?: AbortSignal): Promise<HomeResponse> {
   return readJson<HomeResponse>('/api/home', { signal });
+}
+
+export async function fetchFreshHome(
+  view: 'galaxy' | 'vault',
+  round: number,
+  excludeRefs: readonly string[],
+  signal?: AbortSignal,
+): Promise<FreshResponse> {
+  const params = new URLSearchParams();
+  params.set('view', view);
+  params.set('round', String(round));
+  if (excludeRefs.length > 0) {
+    params.set('exclude', excludeRefs.join(','));
+  }
+  return readJson<FreshResponse>(`/api/home/fresh?${params.toString()}`, { signal });
 }
 
 export async function fetchTitleDetails(

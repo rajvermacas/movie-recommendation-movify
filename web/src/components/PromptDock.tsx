@@ -11,6 +11,11 @@ type Props = {
   hasChatMessages: boolean;
   fallbackMode: boolean;
   personalised: boolean | null;
+  showNewPicks?: boolean;
+  newPicksDisabled?: boolean;
+  showPreviousPicks?: boolean;
+  onNewPicks?: () => void;
+  onPreviousPicks?: () => void;
   onDraftChange: (value: string) => void;
   onSubmit: (text: string) => void;
   onOpenChat: () => void;
@@ -29,6 +34,11 @@ export function PromptDock({
   hasChatMessages,
   fallbackMode,
   personalised,
+  showNewPicks = false,
+  newPicksDisabled = false,
+  showPreviousPicks = false,
+  onNewPicks,
+  onPreviousPicks,
   onDraftChange,
   onSubmit,
   onOpenChat,
@@ -122,6 +132,27 @@ export function PromptDock({
         {fallbackMode
           ? 'Flat view · select any title'
           : 'Swipe to spin, pinch to zoom, click a poster'}
+        {showNewPicks && (
+          <>
+            {' · '}
+            <button
+              type="button"
+              className="spin-hint-btn"
+              disabled={newPicksDisabled}
+              onClick={onNewPicks}
+            >
+              New picks
+            </button>
+          </>
+        )}
+        {showPreviousPicks && (
+          <>
+            {' · '}
+            <button type="button" className="spin-hint-btn" onClick={onPreviousPicks}>
+              Previous picks
+            </button>
+          </>
+        )}
       </div>
       {personalised !== null && !statusLabel && (
         <div className="taste-line">

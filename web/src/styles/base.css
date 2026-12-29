@@ -616,3 +616,62 @@ body.detail-open .bottom-dock.chat-docked {
   outline: 2px solid var(--accent-deep);
   outline-offset: 3px;
 }
+
+/* Spin-to-refresh */
+.spin-ring-label {
+  position: fixed;
+  transform: translateX(-50%);
+  z-index: 7;
+  pointer-events: none;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--ink-muted);
+  background: var(--glass-strong);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 12px;
+  box-shadow: var(--shadow);
+  white-space: nowrap;
+}
+
+.spin-status {
+  position: fixed;
+  top: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  pointer-events: none;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  background: var(--glass-strong);
+  backdrop-filter: blur(18px);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 8px 18px;
+  box-shadow: var(--shadow);
+}
+
+.spin-hint-btn {
+  appearance: none;
+  pointer-events: auto;
+  border: 1px solid color-mix(in srgb, var(--blue) 45%, transparent);
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+  color: var(--accent-deep);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 1px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.spin-hint-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--blue) 28%, transparent);
+}
+
+.spin-hint-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

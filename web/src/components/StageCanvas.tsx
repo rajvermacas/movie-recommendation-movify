@@ -2,6 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import type { StageTitle, TitleReactionState } from '../types';
 import { MovifyScene, hasWebGL } from '../scene/movifyScene';
 import type { SceneViewMode, VaultBadgePos } from '../scene/movifyScene';
+import type { SpinChargeUiState } from '../scene/types';
+
+export type StageSceneApi = {
+  resetSpinCharge: () => void;
+};
 
 type Props = {
   mode: SceneViewMode;
@@ -12,6 +17,11 @@ type Props = {
   reactions: Record<string, TitleReactionState>;
   subsetFocusToken: number;
   pulseToken: number;
+  waveSwapToken?: number;
+  isSpinEnabled?: () => boolean;
+  onSpinPrefetch?: (view: 'galaxy' | 'vault') => void;
+  onSpinTrigger?: (view: 'galaxy' | 'vault') => void;
+  onSceneApi?: (api: StageSceneApi | null) => void;
   onSelectTitle: (item: StageTitle) => void;
   onPrefetchTitle?: (item: StageTitle) => void;
   onBackgroundClick: () => void;
@@ -29,6 +39,11 @@ export function StageCanvas({
   reactions,
   subsetFocusToken,
   pulseToken,
+  waveSwapToken = 0,
+  isSpinEnabled,
+  onSpinPrefetch,
+  onSpinTrigger,
+  onSceneApi,
   onSelectTitle,
   onPrefetchTitle,
   onBackgroundClick,
@@ -43,6 +58,10 @@ export function StageCanvas({
     onBackgroundClick,
     onWebGLUnavailable,
     getScrollContainer,
+    isSpinEnabled,
+    onSpinPrefetch,
+    onSpinTrigger,
+    onSceneApi,
   });
   callbacksRef.current = {
     onSelectTitle,
@@ -50,6 +69,10 @@ export function StageCanvas({
     onBackgroundClick,
     onWebGLUnavailable,
     getScrollContainer,
+    isSpinEnabled,
+    onSpinPrefetch,
+    onSpinTrigger,
+    onSceneApi,
   };
 
   const latestStateRef = useRef({
@@ -60,6 +83,7 @@ export function StageCanvas({
     chatOpen,
     reactions,
     subsetFocusToken,
+    waveSwapToken,
   });
   latestStateRef.current = {
     mode,
@@ -69,9 +93,11 @@ export function StageCanvas({
     chatOpen,
     reactions,
     subsetFocusToken,
+    waveSwapToken,
   };
 
   const [badges, setBadges] = useState<VaultBadgePos[]>([]);
+  const [spinUi, setSpinUi] = useState<SpinChargeUiState | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -89,15 +115,21 @@ export function StageCanvas({
         onBackgroundClick: () => callbacksRef.current.onBackgroundClick(),
         onVaultBadges: (next) => setBadges(next),
         getScrollContainer: () => callbacksRef.current.getScrollContainer(),
+        isSpinEnabled: () => callbacksRef.current.isSpinEnabled?.() ?? true,
+        onSpinPrefetch: (view) => callbacksRef.current.onSpinPrefetch?.(view),
+        onSpinTrigger: (view) => callbacksRef.current.onSpinTrigger?.(view),
+        onSpinChargeUi: (state) => setSpinUi(state.visible ? state : null),
       });
     } catch {
       callbacksRef.current.onWebGLUnavailable();
       return;
     }
     sceneRef.current = scene;
+    callbacksRef.current.onSceneApi?.({ resetSpinCharge: () => scene.resetSpinCharge() });
     scene.setState(latestStateRef.current);
 
     return () => {
+      callbacksRef.current.onSceneApi?.(null);
       scene.dispose();
       sceneRef.current = null;
     };
@@ -112,8 +144,9 @@ export function StageCanvas({
       chatOpen,
       reactions,
       subsetFocusToken,
+      waveSwapToken,
     });
-  }, [mode, titles, selectedKey, highlightKey, chatOpen, reactions, subsetFocusToken]);
+  }, [mode, titles, selectedKey, highlightKey, chatOpen, reactions, subsetFocusToken, waveSwapToken]);
 
   useEffect(() => {
     if (pulseToken > 0) {
@@ -129,6 +162,18 @@ export function StageCanvas({
         tabIndex={-1}
         aria-label="Interactive 3D galaxy of movie and series posters"
       />
+      {spinUi?.visible && (
+        <div
+          className="spin-ring-label"
+          aria-hidden="true"
+          style={{
+            left: spinUi.x,
+            top: spinUi.y + spinUi.radiusPx + 14,
+          }}
+        >
+          Keep spinning for new picks
+        </div>
+      )}
       {mode === 'vault' && !selectedKey && badges.length > 0 && (
         <div className="badge-layer" aria-hidden="true">
           {badges.map((b) =>

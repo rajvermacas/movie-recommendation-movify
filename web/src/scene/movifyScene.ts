@@ -8,6 +8,7 @@ import type { HeroBlob } from './blob';
 import { CameraRig } from './camera';
 import { PosterCardManager } from './cards';
 import { GlobeControls } from './controls';
+import { SpinChargeTracker, SPIN } from '../spinRefresh';
 import { computeLayoutMetrics } from './layout';
 import type {
   LayoutMetrics,
@@ -43,6 +44,16 @@ export class MovifyScene {
   private cameraRig: CameraRig;
   private cardManager: PosterCardManager;
   private controls: GlobeControls;
+  private spinTracker: SpinChargeTracker;
+  private spinCharge = 0;
+  private lastWaveToken = 0;
+  private ringGroup: THREE.Group;
+  private ringProgress: THREE.Mesh;
+  private ringProgressMat: THREE.MeshBasicMaterial;
+  private ringBgMat: THREE.MeshBasicMaterial;
+  private lastRingQuantized = -1;
+  private lastSpinUiSignature = '';
+  private spinUiVisible = false;
 
   private metrics: LayoutMetrics = {
     width: window.innerWidth,
@@ -107,6 +118,51 @@ export class MovifyScene {
       this.renderer.capabilities.getMaxAnisotropy(),
     );
 
+    // Thin progress ring around the blob (visible from ~35% spin charge).
+    this.ringGroup = new THREE.Group();
+    this.ringBgMat = new THREE.MeshBasicMaterial({
+      color: 0x5b8cff,
+      transparent: true,
+      opacity: 0.22,
+      depthTest: false,
+      side: THREE.DoubleSide,
+    });
+    const ringBg = new THREE.Mesh(new THREE.RingGeometry(3.05, 3.13, 72), this.ringBgMat);
+    ringBg.renderOrder = 998;
+    this.ringGroup.add(ringBg);
+    this.ringProgressMat = new THREE.MeshBasicMaterial({
+      color: 0xff86b8,
+      transparent: true,
+      opacity: 0.9,
+      depthTest: false,
+      side: THREE.DoubleSide,
+    });
+    this.ringProgress = new THREE.Mesh(new THREE.RingGeometry(3.05, 3.13, 72, 1, 0, 0.01), this.ringProgressMat);
+    this.ringProgress.renderOrder = 999;
+    this.ringGroup.add(this.ringProgress);
+    this.ringGroup.visible = false;
+    this.scene.add(this.ringGroup);
+
+    this.spinTracker = new SpinChargeTracker({
+      isEnabled: () =>
+        (this.mode === 'galaxy' || this.mode === 'vault') &&
+        !this.selectedKey &&
+        this.callbacks.isSpinEnabled?.() !== false,
+      onCharge: (charge) => {
+        this.spinCharge = charge;
+      },
+      onPrefetch: () => {
+        if (this.mode === 'galaxy' || this.mode === 'vault') {
+          this.callbacks.onSpinPrefetch?.(this.mode);
+        }
+      },
+      onTrigger: () => {
+        if (this.mode === 'galaxy' || this.mode === 'vault') {
+          this.callbacks.onSpinTrigger?.(this.mode);
+        }
+      },
+    });
+
     this.controls = new GlobeControls({
       canvas,
       scene: this.scene,
@@ -122,6 +178,7 @@ export class MovifyScene {
       onSelectTitle: (item) => this.callbacks.onSelectTitle(item),
       onHoverTitle: (item) => this.callbacks.onHoverTitle?.(item),
       onBackgroundClick: () => this.callbacks.onBackgroundClick(),
+      onUserSpinAngle: (angleAbs) => this.spinTracker.feed(angleAbs, performance.now()),
     });
 
     this.updateLayout();
@@ -159,6 +216,12 @@ export class MovifyScene {
           totalPitch: Number(this.controls.totalPitch.toFixed(4)),
           dist: Number(this.controls.dist.toFixed(3)),
           targetDist: Number(this.controls.targetDist.toFixed(3)),
+          spinCharge: Number(this.spinCharge.toFixed(4)),
+          spinSpeed: Number(this.spinTracker.speedRadPerSec.toFixed(3)),
+          spinTriggers: this.spinTracker.triggerCount,
+          spinPrefetches: this.spinTracker.prefetchCount,
+          spinDebug: this.spinTracker.debugState(performance.now()),
+          wavePending: this.cardManager.hasPendingWave,
           freeCenterX:
             !this.metrics.mobile
               ? ((this.chatOpen ? 380 : 0) + (w - (this.selectedKey ? 410 : 0))) * 0.5
@@ -176,12 +239,32 @@ export class MovifyScene {
     this.splash = 1;
   }
 
+  public resetSpinCharge(): void {
+    this.spinTracker.reset();
+    this.spinCharge = 0;
+  }
+
   public setState(next: SceneUpdateState): void {
     const modeChanged = next.mode !== this.mode;
     const prevSelected = this.selectedKey;
+    const prevTitleCount = this.currentTitles.length;
     const titleKeysChanged =
       next.titles.length !== this.currentTitles.length ||
       next.titles.some((t, i) => t.key !== this.currentTitles[i]?.key);
+    const waveTokenChanged =
+      typeof next.waveSwapToken === 'number' &&
+      next.waveSwapToken > 0 &&
+      next.waveSwapToken !== this.lastWaveToken;
+    if (typeof next.waveSwapToken === 'number' && next.waveSwapToken > 0) {
+      this.lastWaveToken = next.waveSwapToken;
+    }
+    const isWaveSwap =
+      waveTokenChanged &&
+      !modeChanged &&
+      (next.mode === 'galaxy' || next.mode === 'vault') &&
+      prevTitleCount > 0 &&
+      this.cardManager.list.length > 0 &&
+      next.titles.length > 0;
 
     this.mode = next.mode;
     this.currentTitles = next.titles;
@@ -198,7 +281,22 @@ export class MovifyScene {
       this.lastFocusToken = next.subsetFocusToken;
     }
 
-    if (modeChanged || titleKeysChanged) {
+    if (isWaveSwap) {
+      // Spin-refresh: wave-swap slot by slot; reconcile counts when done.
+      this.splash = Math.max(this.splash, 0.55);
+      if (!next.selectedKey) this.controls.panelFocus = false;
+      this.cardManager.beginWaveSwap(
+        next.titles,
+        next.mode,
+        this.metrics.compY,
+        this.reduced.matches,
+        () => {
+          if (this.disposed) return;
+          this.cardManager.syncCards(this.currentTitles, this.mode, this.metrics.compY);
+          this.cardManager.rebuildActiveMeshes();
+        },
+      );
+    } else if (modeChanged || titleKeysChanged) {
       this.cardManager.syncCards(next.titles, next.mode, this.metrics.compY);
       if (modeChanged || shouldFocusFirst) {
         this.splash = 1;
@@ -209,6 +307,15 @@ export class MovifyScene {
       if (!next.selectedKey) {
         this.controls.panelFocus = false;
       }
+    }
+
+    if (
+      next.mode === 'subset' ||
+      next.selectedKey ||
+      this.callbacks.isSpinEnabled?.() === false
+    ) {
+      this.spinTracker.reset();
+      this.spinCharge = 0;
     }
 
     if (next.selectedKey && next.selectedKey !== prevSelected) {
@@ -229,6 +336,58 @@ export class MovifyScene {
       reactions: this.reactions,
       selectedKey: this.selectedKey,
     });
+  }
+
+  private updateSpinRing(): void {
+    const show =
+      this.spinCharge >= SPIN.FEEDBACK_THRESHOLD &&
+      (this.mode === 'galaxy' || this.mode === 'vault') &&
+      !this.selectedKey;
+    this.ringGroup.visible = show;
+    if (!show) {
+      if (this.spinUiVisible) {
+        this.spinUiVisible = false;
+        this.lastSpinUiSignature = '';
+        this.callbacks.onSpinChargeUi?.({ charge: 0, x: 0, y: 0, radiusPx: 0, visible: false });
+      }
+      this.lastRingQuantized = -1;
+      return;
+    }
+    const cam = this.cameraRig.camera;
+    this.ringGroup.position.copy(this.heroBlob.group.position);
+    this.ringGroup.lookAt(cam.position);
+    const quantized = Math.round(this.spinCharge * 50); // 0.02 steps
+    if (quantized !== this.lastRingQuantized) {
+      this.lastRingQuantized = quantized;
+      const theta = Math.max(0.02, this.spinCharge * Math.PI * 2);
+      const old = this.ringProgress.geometry;
+      this.ringProgress.geometry = new THREE.RingGeometry(3.05, 3.13, 72, 1, 0, theta);
+      this.ringProgress.rotation.z = Math.PI / 2 - theta;
+      old.dispose();
+      const fade = Math.min(1, Math.max(0, (this.spinCharge - SPIN.FEEDBACK_THRESHOLD) / 0.15));
+      this.ringProgressMat.opacity = 0.25 + 0.7 * fade;
+      this.ringBgMat.opacity = 0.08 + 0.16 * fade;
+    }
+    // DOM label position (projection of the blob centre), throttled.
+    if (this.callbacks.onSpinChargeUi) {
+      const v = this.heroBlob.group.position.clone().project(cam);
+      const edge = new THREE.Vector3(3.1, this.heroBlob.group.position.y, 0).project(cam);
+      const x = (v.x * 0.5 + 0.5) * this.metrics.width;
+      const y = (-v.y * 0.5 + 0.5) * this.metrics.height;
+      const radiusPx = Math.abs((edge.x * 0.5 + 0.5) * this.metrics.width - x);
+      const sig = `${quantized}:${Math.round(x)}:${Math.round(y)}:${Math.round(radiusPx)}`;
+      if (sig !== this.lastSpinUiSignature) {
+        this.lastSpinUiSignature = sig;
+        this.spinUiVisible = true;
+        this.callbacks.onSpinChargeUi({
+          charge: this.spinCharge,
+          x,
+          y,
+          radiusPx,
+          visible: true,
+        });
+      }
+    }
   }
 
   private skipIntro(): void {
@@ -297,6 +456,7 @@ export class MovifyScene {
     }
 
     this.controls.step(realDt, dt);
+    this.spinTracker.tick(now, realDt);
 
     const panelOpen = Boolean(this.selectedKey);
     const selectedCard = this.selectedKey ? this.cardManager.cards.get(this.selectedKey) : undefined;
@@ -328,7 +488,9 @@ export class MovifyScene {
       mood,
       isVault: this.mode === 'vault',
       globeQuat: this.controls.globeQuat,
+      spinCharge: this.spinCharge,
     });
+    this.updateSpinRing();
 
     this.cardManager.computeTargets({
       mode: this.mode,
@@ -350,6 +512,7 @@ export class MovifyScene {
       pointerSmooth: this.controls.pointerSmooth,
       reactions: this.reactions,
       mood,
+      reduced,
     });
 
     this.controls.updateHover();
@@ -373,6 +536,10 @@ export class MovifyScene {
     window.removeEventListener('resize', this.updateLayout);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.controls.dispose();
+    this.spinTracker.reset();
+    this.ringProgress.geometry.dispose();
+    this.ringProgressMat.dispose();
+    this.ringBgMat.dispose();
     this.cardManager.dispose();
     this.atmosphere.dispose();
     this.heroBlob.dispose();

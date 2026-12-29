@@ -19,6 +19,8 @@ export type HeroBlob = {
     mood: MoodSample;
     isVault: boolean;
     globeQuat: THREE.Quaternion;
+    /** 0..1 spin-to-refresh charge; glow/stretch ramp in past the feedback threshold. */
+    spinCharge?: number;
   }) => void;
   dispose: () => void;
 };
@@ -95,6 +97,7 @@ export function createHeroBlob(scene: THREE.Scene): HeroBlob {
       mood,
       isVault,
       globeQuat,
+      spinCharge = 0,
     }) {
       uniforms.uTime.value = elapsed;
       uniforms.uSplash.value = splash;
@@ -138,8 +141,19 @@ export function createHeroBlob(scene: THREE.Scene): HeroBlob {
       }
 
       blob.quaternion.copy(globeQuat);
-      halo.material.opacity = 0.5 + splash * 0.22;
-      const hs = 9 + splash * 1.4;
+      // Spin charge: from ~35% the blob glows (via splash) and stretches.
+      const spinGlow = reduced
+        ? 0
+        : Math.min(1, Math.max(0, (spinCharge - 0.35) / 0.65));
+      const effectiveSplash = Math.max(splash, spinGlow * 0.9);
+      uniforms.uSplash.value = effectiveSplash;
+      if (spinGlow > 0.001) {
+        blob.scale.set(0.82 * (1 + 0.24 * spinGlow), 0.82 * (1 - 0.07 * spinGlow), 0.82);
+      } else {
+        blob.scale.setScalar(0.82);
+      }
+      halo.material.opacity = 0.5 + effectiveSplash * 0.22;
+      const hs = 9 + effectiveSplash * 1.4 + spinGlow * 1.2;
       halo.scale.set(hs, hs, 1);
     },
     dispose() {
