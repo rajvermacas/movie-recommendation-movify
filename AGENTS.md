@@ -90,12 +90,19 @@ Run it in the background if your shell tool's own timeout is shorter than 15 min
 5. **Fix.** Judge which findings are real, send those to the worker that wrote the code (quick fixes always go to Muse Ember at extra high), then repeat the review and live test for what changed.
 6. **Report.** Tell the user what changed, what was tested, and what is still unresolved.
 
+**No code file over 1,500 lines.** The user's rule. Tell every coding worker, and before each commit run the check below; it must print nothing. Split a file by responsibility before it gets there, never by compressing lines.
+
+```sh
+git ls-files -co --exclude-standard | grep -E '\.(ts|tsx|js|mjs|css|html|py|sh)$' | while read -r f; do n=$(wc -l < "$f"); [ "$n" -gt 1500 ] && echo "$n $f"; done
+```
+
 **Always commit and push.** The user's standing instruction: keep committing and pushing changes to `main` as you go, without asking each time. Do it after each piece of work that builds and passes its tests; do not push half-edited files while a worker is still changing them. Check the diff for secrets first. Only the orchestrator commits, never a worker.
 
 You own the final result. Check worker claims against the diff or test output before relying on them. Do trivial edits yourself when delegating would cost more than doing them. If a worker fails or its model is unavailable, say so; do not silently swap models or skip the review or live test.
 
 ## Worker rules
 
+- Keep every code file at 1,500 lines or fewer. Split by responsibility when a file grows towards that.
 - Stay within the task you were given. If something is unclear or blocked, report it instead of guessing.
 - When reviewing or testing, do not change project code.
 - Report files changed, commands run, actual results (including failures), and anything unfinished. Never claim a test passed unless you ran it.
