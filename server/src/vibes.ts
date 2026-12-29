@@ -352,7 +352,7 @@ export function fallbackTagTitle(input: VibeTagInput): TitleVibes {
   return { lead, supporting, mood: fallbackMood(input.genres), source: 'fallback' };
 }
 
-export const VIBES_PROMPT_VERSION = 'vibes-v2';
+export const VIBES_PROMPT_VERSION = 'vibes-v3';
 const PERMANENT_TTL_MS = 100 * 365.25 * 24 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 20_000;
 const DEFAULT_BATCH_SIZE = 10;
@@ -443,10 +443,11 @@ function parseBatchOutput(raw: string, inputs: readonly VibeTagInput[]): Map<str
       if (typeof obj.ref === 'string') byRef.set(obj.ref, obj);
     }
   }
-  inputs.forEach((input, index) => {
+  inputs.forEach((input) => {
     const ref = vibeRefKey(input.type, input.id);
-    const obj = byRef.get(ref) ?? (items[index] as Record<string, unknown> | undefined);
-    if (!obj || typeof obj !== 'object') return;
+    // Match by ref only: when the model skips a title, positions belong to other titles.
+    const obj = byRef.get(ref);
+    if (!obj) return;
     const leadRaw = obj.lead;
     if (typeof leadRaw !== 'string' || !isVibeId(leadRaw)) return;
     const lead: VibeId = leadRaw;

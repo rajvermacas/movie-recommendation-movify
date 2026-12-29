@@ -145,6 +145,35 @@ describe('vibes service (mocked model)', () => {
     }
   });
 
+  it('never gives a skipped title the label of another title', async () => {
+    const db = openDatabase(':memory:');
+    try {
+      const reply = JSON.stringify([
+        { ref: 'movie:2', lead: 'heist', supporting: [], mood: MOOD_OK },
+        { ref: 'movie:3', lead: 'winter', supporting: [], mood: MOOD_OK },
+      ]);
+      const model = new MockLanguageModelV4({
+        doGenerate: async () => ({
+          content: [{ type: 'text' as const, text: reply }],
+          finishReason: { unified: 'stop' as const, raw: 'stop' },
+          usage: {
+            inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+            outputTokens: { total: 1, text: 1, reasoning: 0 },
+          },
+          warnings: [],
+        }),
+      });
+      const service = createVibesService({ db, modelFactory: () => model });
+      const tags = await service.tagBatch([input({ id: 1 }), input({ id: 2 }), input({ id: 3 })]);
+      assert.equal(tags.get('movie:1')?.source, 'fallback');
+      assert.equal(getCachedVibes(db, 'movie', 1), null);
+      assert.equal(tags.get('movie:2')?.lead, 'heist');
+      assert.equal(tags.get('movie:3')?.lead, 'winter');
+    } finally {
+      db.close();
+    }
+  });
+
   it('rejects unknown lead vibes and out-of-range strengths', async () => {
     const db = openDatabase(':memory:');
     try {
