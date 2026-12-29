@@ -151,8 +151,8 @@ export function createSynopsisService(deps: SynopsisServiceDeps) {
         model,
         system: SYSTEM_PROMPT,
         prompt: buildUserPrompt(details),
-        maxOutputTokens: 90,
-        temperature: 0.2,
+        // Reasoning tokens count towards this limit; the text itself is validated below.
+        maxOutputTokens: 2000,
         abortSignal: signal,
         providerOptions: deps.providerOptions,
       });

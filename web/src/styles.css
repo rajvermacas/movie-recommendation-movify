@@ -799,14 +799,14 @@ body.detail-open .bottom-dock.chat-docked {
   cursor: not-allowed;
 }
 
-.action-btn[data-kind='loved'] {
-  background: color-mix(in srgb, var(--pink) 24%, var(--glass));
-  border-color: var(--pink);
-}
-
 .action-btn[aria-pressed='true'] {
   background: color-mix(in srgb, var(--blue) 28%, var(--glass));
   border-color: var(--blue);
+}
+
+.action-btn[data-kind='loved'][aria-pressed='true'] {
+  background: color-mix(in srgb, var(--pink) 24%, var(--glass));
+  border-color: var(--pink);
 }
 
 /* Desktop LEFT-docked frosted chat panel */
