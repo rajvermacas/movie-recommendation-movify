@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Movify design and decisions</title>
+<style>
+  :root {
+    --bg: #140f13;
+    --surface: #1e171d;
+    --surface-2: #261d24;
+    --line: #3d3038;
+    --text: #f0e6e2;
+    --muted: #b9a9ad;
+    --accent: #f29267;
+    --accent-soft: rgba(242, 146, 103, 0.12);
+    --cool: #8bc2c6;
+    --cool-soft: rgba(139, 194, 198, 0.12);
+  }
+
+  * { box-sizing: border-box; }
+
+  html { scroll-behavior: smooth; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    font-size: 17px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+  a:hover { color: var(--cool); }
+
+  .page {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 0 28px 80px;
+    display: grid;
+    grid-template-columns: 205px minmax(0, 1fr);
+    gap: 56px;
+    align-items: start;
+  }
+
+  header.masthead {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 56px 28px 32px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .eyebrow {
+    margin: 0 0 10px;
+    font-size: 13px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+
+  h1 {
+    margin: 0 0 16px;
+    font-size: clamp(30px, 4vw, 42px);
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+    font-weight: 650;
+  }
+
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    margin: 0;
+    color: var(--muted);
+    font-size: 15px;
+  }
+
+  .meta strong { color: var(--text); font-weight: 600; }
+
+  .mockup-link { margin-top: 18px; font-size: 16px; }
+
+  .nav-wrap {
+    position: sticky;
+    top: 28px;
+    padding-top: 40px;
+  }
+
+  nav ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: 14px;
+  }
+
+  nav li + li { margin-top: 6px; }
+
+  nav a {
+    display: block;
+    padding: 5px 10px;
+    border-left: 2px solid var(--line);
+    color: var(--muted);
+    text-decoration: none;
+    border-radius: 0 6px 6px 0;
+  }
+
+  nav a:hover, nav a:focus {
+    color: var(--text);
+    border-left-color: var(--accent);
+    background: var(--surface);
+  }
+
+  main { max-width: 52ch; min-width: 0; }
+
+  section { padding-top: 38px; scroll-margin-top: 24px; }
+  section + section { border-top: 1px solid var(--line); margin-top: 44px; }
+
+  h2 {
+    margin: 0 0 18px;
+    font-size: 25px;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
+    font-weight: 620;
+  }
+
+  h3 {
+    margin: 28px 0 10px;
+    font-size: 18px;
+    line-height: 1.35;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  p { margin: 0 0 14px; }
+  ul, ol { margin: 0 0 14px; padding-left: 1.4em; }
+  li { margin: 0 0 8px; }
+  li > ul, li > ol { margin-top: 8px; margin-bottom: 4px; }
+
+  .tag {
+    display: inline-block;
+    margin-right: 8px;
+    padding: 1px 9px;
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.5;
+    border: 1px solid;
+    border-radius: 999px;
+    vertical-align: 1px;
+    white-space: nowrap;
+  }
+
+  .tag-decided {
+    color: var(--accent);
+    border-color: rgba(242, 146, 103, 0.55);
+    background: var(--accent-soft);
+  }
+
+  .tag-proposed {
+    color: var(--cool);
+    border-color: rgba(139, 194, 198, 0.55);
+    background: var(--cool-soft);
+  }
+
+  .decision-list { list-style: none; padding-left: 0; }
+  .decision-list li {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+    margin-bottom: 12px;
+    padding: 10px 14px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  .decision-list .tag { flex: 0 0 auto; margin-right: 0; }
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin: 0 0 18px;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px 18px;
+  }
+
+  .card h3 { margin: 0 0 6px; font-size: 17px; color: var(--accent); }
+  .card p { margin: 0; font-size: 16px; }
+  .card.full { grid-column: 1 / -1; }
+  .card.full h3 { color: var(--cool); }
+
+  .table-scroll {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    margin: 0 0 16px;
+  }
+
+  table {
+    width: 100%;
+    min-width: 600px;
+    border-collapse: collapse;
+    font-size: 15px;
+    line-height: 1.5;
+    text-align: left;
+  }
+
+  caption {
+    caption-side: top;
+    text-align: left;
+    padding: 12px 14px;
+    color: var(--muted);
+    font-size: 14px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  th, td {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+  }
+
+  th {
+    background: var(--surface-2);
+    color: var(--text);
+    font-weight: 600;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+
+  tbody tr:last-child td { border-bottom: 0; }
+  tbody tr:nth-child(even) { background: rgba(255, 255, 255, 0.02); }
+  td:first-child { font-weight: 600; color: var(--accent); white-space: nowrap; }
+
+  .table-narrow table { min-width: 520px; }
+  .table-stack table { min-width: 560px; }
+
+  figure {
+    margin: 0 0 22px;
+    padding: 18px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+
+  figcaption {
+    margin-bottom: 14px;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+
+  figcaption .tag {
+    text-transform: none;
+    letter-spacing: 0;
+    margin-left: 4px;
+  }
+
+  .flow {
+    display: flex;
+    align-items: stretch;
+  }
+
+  .flow-step {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 12px 13px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font-size: 14.5px;
+    line-height: 1.45;
+  }
+
+  .flow-step:first-child { border-color: rgba(242, 146, 103, 0.5); }
+  .flow-step:last-child { border-color: rgba(139, 194, 198, 0.5); }
+
+  .flow-arrow {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 4px;
+    color: var(--accent);
+    font-size: 16px;
+  }
+
+  @media (min-width: 1001px) {
+    figure {
+      width: min(740px, calc(100vw - 320px));
+      max-width: none;
+    }
+  }
+
+  @media (max-width: 1000px) {
+    .flow { flex-direction: column; }
+    .flow-arrow { padding: 4px 0; transform: rotate(90deg); }
+  }
+
+  .note {
+    padding: 12px 16px;
+    background: var(--surface);
+    border-left: 3px solid var(--cool);
+    border-radius: 0 8px 8px 0;
+    margin: 0 0 14px;
+    font-size: 16px;
+  }
+
+  footer {
+    max-width: 52ch;
+    margin-top: 48px;
+    padding-top: 20px;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  @media (max-width: 820px) {
+    header.masthead { padding: 32px 16px 24px; }
+    .page {
+      display: block;
+      padding: 0 16px 56px;
+    }
+    .nav-wrap {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      padding: 0;
+      margin: 0 -16px 8px;
+      background: var(--bg);
+      border-bottom: 1px solid var(--line);
+    }
+    nav {
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      white-space: nowrap;
+    }
+    nav ul { display: flex; gap: 4px; padding: 8px 16px; }
+    nav li + li { margin-top: 0; }
+    nav a {
+      padding: 4px 9px;
+      border-left: 0;
+      border-bottom: 2px solid transparent;
+      border-radius: 6px;
+      font-size: 13px;
+    }
+    nav a:hover, nav a:focus {
+      border-left-color: transparent;
+      border-bottom-color: var(--accent);
+    }
+    section { scroll-margin-top: 52px; padding-top: 30px; }
+    section + section { margin-top: 34px; }
+    .cards { grid-template-columns: 1fr; }
+    .decision-list li { flex-direction: column; gap: 6px; }
+  }
+
+  @media print {
+    :root {
+      --bg: #ffffff;
+      --surface: #f6f4f2;
+      --surface-2: #ece8e5;
+      --line: #c8c0bd;
+      --text: #1d1719;
+      --muted: #5a4f52;
+      --accent: #9c431f;
+      --cool: #265f63;
+      --accent-soft: #f9eee8;
+      --cool-soft: #e9f2f2;
+    }
+    body { font-size: 11pt; background: #fff; }
+    header.masthead { padding: 0 0 16px; }
+    .page { display: block; max-width: none; padding: 0; }
+    .nav-wrap { display: none; }
+    .table-scroll, nav { overflow: visible; }
+    table { min-width: 0; font-size: 9.5pt; }
+    th, td { padding: 6px 8px; }
+    section, figure, .card, .decision-list li, tr { break-inside: avoid; }
+    section + section { margin-top: 20px; }
+    a { color: var(--accent); }
+    .tag { border: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+
+<header class="masthead">
+  <p class="eyebrow">Movify</p>
+  <h1>Movify design and decisions</h1>
+  <p class="meta">
+    <span><strong>Date:</strong> 29 December 2026</span>
+    <span><strong>Status:</strong> brainstorming finished, build not started</span>
+  </p>
+  <p class="mockup-link"><a href="../mockup/index.html">Open the interactive mockup</a></p>
+</header>
+
+<div class="page">
+  <div class="nav-wrap">
+    <nav aria-label="Sections">
+      <ul>
+        <li><a href="#idea">1 The idea</a></li>
+        <li><a href="#decisions">2 Decisions</a></li>
+        <li><a href="#experience">3 Experience</a></li>
+        <li><a href="#data">4 Data sources</a></li>
+        <li><a href="#ai">5 How the AI works</a></li>
+        <li><a href="#stack">6 Tech stack</a></li>
+        <li><a href="#turned-down">7 Turned down</a></li>
+        <li><a href="#snappy">8 Keeping it snappy</a></li>
+        <li><a href="#risks">9 Risks and open points</a></li>
+        <li><a href="#next">10 Next steps</a></li>
+      </ul>
+    </nav>
+  </div>
+
+  <main>
+    <section id="idea">
+      <h2>1 The idea</h2>
+      <p>A playful movie buddy that learns your taste and digs up movies and series you have never heard of. A personal proof of concept.</p>
+    </section>
+
+    <section id="decisions">
+      <h2>2 Decisions</h2>
+
+      <h3>Decided by you</h3>
+      <ul class="decision-list">
+        <li><span class="tag tag-decided">Decided by you</span><span>Recommends movies and series from likes and dislikes using AI.</span></li>
+        <li><span class="tag tag-decided">Decided by you</span><span>Includes criminally underrated titles.</span></li>
+        <li><span class="tag tag-decided">Decided by you</span><span>Playful, snappy, liquid 3D website with visuals as beautiful as a 3D game. It is not a game to play.</span></li>
+        <li><span class="tag tag-decided">Decided by you</span><span>Swiping may be one feature, not the whole app.</span></li>
+        <li><span class="tag tag-decided">Decided by you</span><span>Ratings from several sources.</span></li>
+        <li><span class="tag tag-decided">Decided by you</span><span>Free data sources only.</span></li>
+        <li><span class="tag tag-decided">Decided by you</span><span>Personal project.</span></li>
+        <li><span class="tag tag-decided">Decided by you</span><span>The app's AI uses the OpenCode Go key; default model Muse Ember 1.1 at high reasoning effort.</span></li>
+        <li><span class="tag tag-decided">Decided by you</span><span>Background web search for recommendations.</span></li>
+      </ul>
+
+      <h3>Proposed, awaiting your OK</h3>
+      <ul class="decision-list">
+        <li><span class="tag tag-proposed">Proposed, awaiting your OK</span><span>Galaxy as the main screen.</span></li>
+        <li><span class="tag tag-proposed">Proposed, awaiting your OK</span><span>India for streaming.</span></li>
+        <li><span class="tag tag-proposed">Proposed, awaiting your OK</span><span>Laptop first, working well on phones.</span></li>
+        <li><span class="tag tag-proposed">Proposed, awaiting your OK</span><span>Tavily for web search (you suggested it, I recommend it).</span></li>
+        <li><span class="tag tag-proposed">Proposed, awaiting your OK</span><span>Reddit left out for now.</span></li>
+        <li><span class="tag tag-proposed">Proposed, awaiting your OK</span><span>The tech stack in section 6.</span></li>
+        <li><span class="tag tag-proposed">Proposed, awaiting your OK</span><span>The mini agent in section 5 (the background job described there is an ordinary scheduled job with one AI call, not an agent).</span></li>
+      </ul>
+    </section>
+
+    <section id="experience">
+      <h2>3 Experience</h2>
+      <div class="cards">
+        <article class="card">
+          <h3>Taste galaxy</h3>
+          <p>Titles float in clusters. Ones that suit you glow and drift closer.</p>
+        </article>
+        <article class="card">
+          <h3>Taste blob</h3>
+          <p>A liquid shape whose colour and movement reflect your taste.</p>
+        </article>
+        <article class="card">
+          <h3>Ask Movify</h3>
+          <p>Describe what you want and the galaxy rearranges.</p>
+        </article>
+        <article class="card">
+          <h3>Underrated vault</h3>
+          <p>Ignored gems with a "crime level" — good ratings but few votes.</p>
+        </article>
+        <article class="card">
+          <h3>Title page</h3>
+          <p>Ratings side by side, each with its scale (IMDb 8.1/10, Rotten Tomatoes 95%, Metacritic 82/100, Letterboxd 4.2/5), where to watch, why it suits you, why people love it with a source link.</p>
+        </article>
+        <article class="card">
+          <h3>Critics vs audience</h3>
+          <p>Titles they disagree on.</p>
+        </article>
+        <article class="card">
+          <h3>Quick swipe</h3>
+          <p>An optional mini-game to teach it your taste.</p>
+        </article>
+        <article class="card full">
+          <h3>Later ideas</h3>
+          <p>Roast my taste, Double feature, Movie night for two.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="data">
+      <h2>4 Data sources</h2>
+      <div class="table-scroll">
+        <table>
+          <caption>Free data sources and what each is used for</caption>
+          <thead>
+            <tr><th>Source</th><th>Used for</th><th>Free limit</th><th>Note</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>TMDB</td><td>Posters, details, reviews, where to watch via JustWatch data</td><td>About 40 requests a second</td><td>Free key, attribution needed</td></tr>
+            <tr><td>MDBList</td><td>IMDb, Rotten Tomatoes critics and audience, Metacritic, Letterboxd</td><td>1,000 requests a day</td><td>Free key, a public site would need a paid tier</td></tr>
+            <tr><td>OMDb</td><td>Backup ratings</td><td>1,000 a day</td><td>Free key</td></tr>
+            <tr><td>IMDb data files</td><td>Ratings and vote counts to find underrated titles</td><td>Updated daily</td><td>No key stated</td></tr>
+            <tr><td>Tavily</td><td>Web search</td><td>1,000 credits a month</td><td>No card</td></tr>
+            <tr><td>Hacker News</td><td>Discussions</td><td>—</td><td>No key</td></tr>
+            <tr><td>Lemmy</td><td>Discussions, noisy so needs filtering</td><td>—</td><td>No key</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>Not used</h3>
+      <ul>
+        <li>Reddit: needs approval, and its rules limit AI use; a button can open a Reddit search instead.</li>
+        <li>X: reading costs $0.005 per post.</li>
+        <li>JustWatch's own rating: paid extra.</li>
+      </ul>
+    </section>
+
+    <section id="ai">
+      <h2>5 How the AI works</h2>
+
+      <figure>
+        <figcaption>Diagram A — Asking</figcaption>
+        <div class="flow" role="img" aria-label="Your request and taste summary go to Muse Ember, which picks tools for up to about 5 steps, then our code checks each title exists in TMDB and removes seen or disliked ones, and picks appear in the galaxy.">
+          <div class="flow-step">Your request + taste summary</div>
+          <div class="flow-arrow" aria-hidden="true">→</div>
+          <div class="flow-step">Muse Ember picks tools: web search, title lookup, ratings, saved taste</div>
+          <div class="flow-arrow" aria-hidden="true">→</div>
+          <div class="flow-step">Up to about 5 steps</div>
+          <div class="flow-arrow" aria-hidden="true">→</div>
+          <div class="flow-step">Our code checks each title exists in TMDB and removes seen or disliked ones</div>
+          <div class="flow-arrow" aria-hidden="true">→</div>
+          <div class="flow-step">Picks appear in the galaxy</div>
+        </div>
+      </figure>
+
+      <figure>
+        <figcaption>Diagram B — Background <span class="tag tag-proposed">Proposed, awaiting your OK</span></figcaption>
+        <div class="flow" role="img" aria-label="A scheduled search leads to the AI extracting titles and why people love them, then a check against TMDB and vote counts, then saving, and picks are ready instantly.">
+          <div class="flow-step">Scheduled search</div>
+          <div class="flow-arrow" aria-hidden="true">→</div>
+          <div class="flow-step">AI extracts titles and why people love them</div>
+          <div class="flow-arrow" aria-hidden="true">→</div>
+          <div class="flow-step">Check against TMDB and vote counts</div>
+          <div class="flow-arrow" aria-hidden="true">→</div>
+          <div class="flow-step">Save</div>
+          <div class="flow-arrow" aria-hidden="true">→</div>
+          <div class="flow-step">Picks ready instantly</div>
+        </div>
+      </figure>
+
+      <h3>Notes</h3>
+      <p class="note">The background job is an ordinary scheduled job with one AI call, not an agent.</p>
+      <p class="note">Text from websites is treated as information, never as instructions.</p>
+      <p>Test on 29 December: two recommendation requests through OpenCode with Muse Ember at high effort took 5.8 and 7.6 seconds for 8 picks, so picks are prepared ahead.</p>
+    </section>
+
+    <section id="stack">
+      <h2>6 Tech stack</h2>
+      <p><span class="tag tag-proposed">Proposed, awaiting your OK</span> The tech stack below.</p>
+      <div class="table-scroll table-stack">
+        <table>
+          <caption>Parts and choices</caption>
+          <thead>
+            <tr><th>Part</th><th>Choice</th><th>Why</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Website</td><td>React, TypeScript, Vite</td><td>One interactive app, simple and quick to start</td></tr>
+            <tr><td>3D</td><td>Three.js with React Three Fiber, Drei, custom shaders</td><td>Runs on the graphics chip</td></tr>
+            <tr><td>Interface motion</td><td>Motion</td><td>—</td></tr>
+            <tr><td>Backend</td><td>Hono</td><td>Small TypeScript server, keeps keys private</td></tr>
+            <tr><td>Storage</td><td>SQLite</td><td>One file on your laptop</td></tr>
+            <tr><td>AI</td><td>Vercel AI SDK with Muse Ember 1.1 at high effort</td><td>One short tool loop</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="turned-down">
+      <h2>7 Options we turned down</h2>
+      <div class="table-scroll table-narrow">
+        <table>
+          <caption>Options and why not</caption>
+          <thead>
+            <tr><th>Option</th><th>Why not</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Rust</td><td>Graphics run on the GPU either way and the slow part is the AI</td></tr>
+            <tr><td>Next.js</td><td>Mainly helps public sites</td></tr>
+            <tr><td>LangGraph</td><td>More structure than one short loop needs</td></tr>
+            <tr><td>Deep Agents</td><td>Too heavy and uses more tokens</td></tr>
+            <tr><td>opencode serve</td><td>Adds about 11,000 tokens per request and has file and command tools that would need locking down; kept as the backup</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="snappy">
+      <h2>8 Keeping it snappy</h2>
+      <ul>
+        <li>60 frames a second target on your laptop.</li>
+        <li>Prepare picks ahead.</li>
+        <li>Draw posters in groups.</li>
+        <li>Small posters far away.</li>
+        <li>Heavy liquid effects only in a few places.</li>
+        <li>Lower detail on slower devices.</li>
+        <li>Pause when the tab is hidden.</li>
+        <li>A flat view for less motion.</li>
+      </ul>
+    </section>
+
+    <section id="risks">
+      <h2>9 Risks and open points</h2>
+      <ul>
+        <li>Go is meant for coding agents and has not been tested directly from an app yet.</li>
+        <li>The app shares the $10 plan's 5-hour and weekly limits with the coding workers.</li>
+        <li>TMDB's terms restrict AI apps, though a staff member said on its forum that simply using an LLM is fine.</li>
+        <li>Some titles will lack some ratings.</li>
+        <li>Keys stay in a private server file, never in the browser or GitHub.</li>
+      </ul>
+    </section>
+
+    <section id="next">
+      <h2>10 Next steps</h2>
+      <ol>
+        <li>Confirm the proposed choices.</li>
+        <li>Get free TMDB, MDBList and Tavily keys (OMDb optional).</li>
+        <li>Test one direct AI request, including tool use.</li>
+        <li>Build the galaxy prototype and judge the feel.</li>
+        <li>Build the rest.</li>
+      </ol>
+    </section>
+
+    <footer>Movify design and decisions · 29 December 2026 · Brainstorming finished, build not started.</footer>
+  </main>
+</div>
+
+</body>
+</html>

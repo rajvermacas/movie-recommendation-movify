@@ -10,10 +10,13 @@ You are an expensive model, so be cost-conscious. Spend your tokens on understan
 
 | Job | Worker | Model ID and reasoning effort |
 | --- | --- | --- |
-| Implementation and any other delegated work | Hy4.1 Flash | `opencode-go/hy4-flash#high` |
+| Any quick coding task, including small fixes, mockups and templates | Muse Ember 1.1 (extra high) | `opencode-go/muse-ember-1.1#xhigh` |
+| Any other quick task: test, review, or anything else | Muse Ember 1.1 (high) | `opencode-go/muse-ember-1.1#high` |
+| Larger coding, first choice | Gemini Helium (Antigravity CLI) | `gemini-helium-high`, run with `agy` |
+| Larger coding, when Helium is not enough or unavailable | DeepSeek V4.1 Flash | `opencode-go/deepseek-v4.1-flash#high` |
+| Longer non-coding work | Hy4.1 Flash | `opencode-go/hy4-flash#high` |
 | Web research and reading websites | Hy4.1 Flash | `opencode-go/hy4-flash#high` |
-| Quick code review | Muse Ember 1.1 (extra high) | `opencode-go/muse-ember-1.1#xhigh` |
-| Full code review | DeepSeek V4.1 Flash | `opencode-go/deepseek-v4.1-flash#high` |
+| Full code review | Whichever of DeepSeek V4.1 Flash or Gemini Helium did not write the code | `opencode-go/deepseek-v4.1-flash#high` or `gemini-helium-high` |
 | Running the whole app and live testing it | Muse Ember 1.1 | `opencode-go/muse-ember-1.1#high` |
 | Live testing, review, or any delegated work, especially harder tasks | Gemini Helium (Antigravity CLI) | `gemini-helium-high`, run with `agy` |
 
@@ -26,7 +29,7 @@ You may choose between these workers as the task requires. **Never use a `-fast`
 Run from the project root:
 
 ```sh
-opencode run -m "opencode-go/hy4-flash#high" --title "<short title>" "<task>"
+opencode run -m "<model ID from the table>" --title "<short title>" "<task>"
 ```
 
 For Gemini Helium, use the Antigravity CLI:
@@ -60,7 +63,7 @@ A worker that has a question ends its run with the question as its reply. Resume
 3. Answer using the same model:
 
 ```sh
-opencode run --format json --session "<sessionID>" -m "opencode-go/hy4-flash#high" "<answer>. Continue the task."
+opencode run --format json --session "<sessionID>" -m "<same model>" "<answer>. Continue the task."
 agy --model gemini-helium-high --output-format json --conversation "<conversation_id>" -p "<answer>. Continue the task."
 ```
 
@@ -71,20 +74,20 @@ Always resume by ID, not with `--continue`, which picks the most recent session 
 DeepSeek tends to run for a very long time, so every code review gets a time limit, whichever model runs it. Put it in the prompt, and enforce it with a hard stop at 15 minutes (900 seconds):
 
 ```sh
-perl -e 'alarm shift; exec @ARGV' 900 opencode run --standalone -m "opencode-go/deepseek-v4.1-flash#high" --title "Review: <title>" "You have 10 minutes for this review. Check the time with \`date\` when you start and as you go. Cover the highest-risk code first. At 10 minutes, stop and report the findings you have, and list anything you did not review. <task>"
+perl -e 'alarm shift; exec @ARGV' 900 opencode run --standalone -m "opencode-go/muse-ember-1.1#high" --title "Review: <title>" "You have 10 minutes for this review. Check the time with \`date\` when you start and as you go. Cover the highest-risk code first. At 10 minutes, stop and report the findings you have, and list anything you did not review. <task>"
 ```
 
-For a quick review, use the same command with `opencode-go/muse-ember-1.1#xhigh`. For a Helium review, put the same 10-minute limit in the prompt and keep `--print-timeout 15m`.
+This is the quick review. For a full review with DeepSeek, use the same command with `opencode-go/deepseek-v4.1-flash#high`. With Helium, put the same 10-minute limit in the prompt and keep `--print-timeout 15m`.
 
 Run it in the background if your shell tool's own timeout is shorter than 15 minutes. If the hard stop hits, use any findings already printed, then retry once with a smaller scope. Never treat a timed-out review as a pass.
 
 ### Workflow
 
 1. **Plan.** Break the request into small, self-contained tasks.
-2. **Build.** Delegate them to Hy4.1 Flash.
-3. **Review.** Use Muse Ember at extra high for small or low-risk changes, and DeepSeek or Gemini Helium for large or risky ones. Ask for a review of the changed code for bugs, security problems, and missed requirements. Name the changed files and include the original requirements. The reviewer reports findings and does not edit. Always apply the [review time limit](#review-time-limit).
+2. **Build.** For quick coding tasks, always use Muse Ember at extra high. Delegate larger coding to Gemini Helium first. Use DeepSeek V4.1 Flash if Helium is unavailable, gets stuck, or its result is not good enough, and tell the user when you switch. Keep tasks small and give each one a time limit.
+3. **Review.** Use Muse Ember at high for quick reviews of small or low-risk changes, and a full review for large or risky ones: DeepSeek reviews Helium's code, and Helium reviews DeepSeek's. In a full review, a model never reviews code it wrote. Quick reviews always go to Muse Ember, in a fresh session. Ask for a review of the changed code for bugs, security problems, and missed requirements. Name the changed files and include the original requirements. The reviewer reports findings and does not edit. Always apply the [review time limit](#review-time-limit).
 4. **Live test.** Ask Muse Ember or Gemini Helium to start the whole application and use it as a real user would, covering the main flows, the changed behaviour, and error cases. It reports steps, results, and errors, and does not edit.
-5. **Fix.** Judge which findings are real, send those to Hy4.1 Flash, then repeat the review and live test for what changed.
+5. **Fix.** Judge which findings are real, send those to the worker that wrote the code (quick fixes always go to Muse Ember at extra high), then repeat the review and live test for what changed.
 6. **Report.** Tell the user what changed, what was tested, and what is still unresolved.
 
 You own the final result. Check worker claims against the diff or test output before relying on them. Do trivial edits yourself when delegating would cost more than doing them. If a worker fails or its model is unavailable, say so; do not silently swap models or skip the review or live test.
