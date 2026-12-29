@@ -120,6 +120,7 @@ export class MovifyScene {
       isSmallSet: () => this.currentTitles.length <= 5,
       skipIntro: () => this.skipIntro(),
       onSelectTitle: (item) => this.callbacks.onSelectTitle(item),
+      onHoverTitle: (item) => this.callbacks.onHoverTitle?.(item),
       onBackgroundClick: () => this.callbacks.onBackgroundClick(),
     });
 

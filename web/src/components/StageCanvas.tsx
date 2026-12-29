@@ -13,6 +13,7 @@ type Props = {
   subsetFocusToken: number;
   pulseToken: number;
   onSelectTitle: (item: StageTitle) => void;
+  onPrefetchTitle?: (item: StageTitle) => void;
   onBackgroundClick: () => void;
   onWebGLUnavailable: () => void;
   getScrollContainer: () => HTMLElement | null;
@@ -29,6 +30,7 @@ export function StageCanvas({
   subsetFocusToken,
   pulseToken,
   onSelectTitle,
+  onPrefetchTitle,
   onBackgroundClick,
   onWebGLUnavailable,
   getScrollContainer,
@@ -37,12 +39,14 @@ export function StageCanvas({
   const sceneRef = useRef<MovifyScene | null>(null);
   const callbacksRef = useRef({
     onSelectTitle,
+    onPrefetchTitle,
     onBackgroundClick,
     onWebGLUnavailable,
     getScrollContainer,
   });
   callbacksRef.current = {
     onSelectTitle,
+    onPrefetchTitle,
     onBackgroundClick,
     onWebGLUnavailable,
     getScrollContainer,
@@ -81,6 +85,7 @@ export function StageCanvas({
     try {
       scene = new MovifyScene(canvas, {
         onSelectTitle: (item) => callbacksRef.current.onSelectTitle(item),
+        onHoverTitle: (item) => callbacksRef.current.onPrefetchTitle?.(item),
         onBackgroundClick: () => callbacksRef.current.onBackgroundClick(),
         onVaultBadges: (next) => setBadges(next),
         getScrollContainer: () => callbacksRef.current.getScrollContainer(),

@@ -9,6 +9,16 @@ import type {
 import { MOODS } from '../moods';
 import { initialsFor, scoreAria, scoreCaption, scoreMax } from '../format';
 import { ReactionButtons } from './ReactionButtons';
+import {
+  AboutSkeleton,
+  CastSkeleton,
+  GenreChipsSkeleton,
+  RatingTilesSkeleton,
+  SectionSlot,
+  SkeletonShell,
+  WatchSkeleton,
+  useDelayedFlag,
+} from './Skeleton';
 
 type PersonEntry = {
   id: number;
@@ -34,6 +44,7 @@ type Props = {
   scrollRef: React.RefObject<HTMLDivElement | null>;
   onClose: () => void;
   onRetry: () => void;
+  onRetrySynopsis: () => void;
   onSelectPerson: (id: number, name: string, role: string) => void;
   onToggleOpinion: (kind: OpinionKind) => void;
 };
@@ -48,9 +59,11 @@ function PortraitAvatar({
   isLead: boolean;
 }) {
   const [broken, setBroken] = useState(false);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     setBroken(false);
+    setLoaded(false);
   }, [profileUrl]);
 
   return (
@@ -58,17 +71,48 @@ function PortraitAvatar({
       <span className="portrait-initials">{initialsFor(name)}</span>
       {profileUrl && !broken && (
         <img
-          className="portrait-img"
+          className={`portrait-img${loaded ? ' is-loaded' : ''}`}
           src={profileUrl}
           alt=""
           loading="lazy"
           crossOrigin="anonymous"
+          onLoad={() => setLoaded(true)}
           onError={() => setBroken(true)}
         />
       )}
     </span>
   );
 }
+
+function GrowBar({ pct, ariaLabel }: { pct: number; ariaLabel: string }) {
+  const [grown, setGrown] = useState(false);
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setGrown(true));
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return (
+    <div className="bar" role="img" aria-label={ariaLabel}>
+      <i style={{ width: grown ? `${pct}%` : '0%' }} />
+    </div>
+  );
+}
+
+function SectionError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <p className="extra-note section-retry">
+      <span>{message}</span>
+      <button type="button" className="reset-btn" onClick={onRetry}>
+        Retry
+      </button>
+    </p>
+  );
+}
+
+const RESERVE_ABOUT = 67;
+const RESERVE_RATINGS = 136;
+const RESERVE_CAST = 112;
+const RESERVE_WATCH = 60;
+const RESERVE_GENRES = 27;
 
 export function TitleCard({
   open,
@@ -86,11 +130,21 @@ export function TitleCard({
   scrollRef,
   onClose,
   onRetry,
+  onRetrySynopsis,
   onSelectPerson,
   onToggleOpinion,
 }: Props) {
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevOpenRef = useRef(false);
+  const titleKeyNow = stageItem?.key ?? null;
+
+  const detailsLoading = loading && !details;
+  const aboutLoading = !synopsis && !synopsisError && (loading || synopsisLoading);
+  const anyLoading = detailsLoading || aboutLoading;
+
+  // Hold skeletons invisible for ~120 ms so fast loads never flash a shimmer.
+  const showDetailsShimmer = useDelayedFlag(detailsLoading, 120, titleKeyNow ?? '');
+  const showAboutShimmer = useDelayedFlag(aboutLoading, 120, titleKeyNow ?? '');
 
   // Move focus into the card on open so keyboard users land inside the dialog (rweb.md #8)
   useEffect(() => {
@@ -99,6 +153,13 @@ export function TitleCard({
     }
     prevOpenRef.current = open;
   }, [open]);
+
+  // A new title always starts at the top of the card.
+  useEffect(() => {
+    if (titleKeyNow && scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [titleKeyNow, scrollRef]);
 
   const title = details?.title ?? stageItem?.title ?? '';
   const typeLabel = (details?.type ?? stageItem?.type) === 'tv' ? 'Series' : 'Film';
@@ -155,6 +216,12 @@ export function TitleCard({
   const reason = stageItem?.reason;
   const watchedOnly = reaction.watched && !reaction.loved && !reaction.notForMe;
 
+  const statusText = anyLoading
+    ? `Loading details for ${title || 'this title'}`
+    : details
+      ? `Details loaded for ${details.title}`
+      : '';
+
   return (
     <aside
       className={`detail${open ? ' open' : ''}`}
@@ -164,12 +231,15 @@ export function TitleCard({
       aria-hidden={!open}
       inert={!open}
     >
+      <div className="sr-only" role="status" aria-live="polite">
+        {statusText}
+      </div>
       <div className="detail-scroll" ref={scrollRef}>
         <div className="detail-head">
           <div style={{ minWidth: 0 }}>
             <div className="eyebrow">{typeLabel}</div>
             <h2 id="detailTitle">{title}</h2>
-            {metaLine && <div className="meta">{metaLine}</div>}
+            <div className="meta">{metaLine}</div>
             <div className="chips" style={{ marginTop: 10 }}>
               <span className="chip mood-chip">Mood: {MOODS[mood].label}</span>
               {watchedOnly && <span className="watched-pill">Watched</span>}
@@ -187,7 +257,7 @@ export function TitleCard({
         </div>
 
         {reason && (
-          <div>
+          <div className="section-fade">
             <div className="section-label">Why Movify picked it</div>
             <p className="why-line">{reason}</p>
           </div>
@@ -195,191 +265,224 @@ export function TitleCard({
 
         <div>
           <div className="section-label">About</div>
-          {loading || (synopsisLoading && !synopsis) ? (
-            <div className="skeleton-lines" aria-busy="true">
-              <p className="extra-note">Writing a spoiler-free summary…</p>
-              <div className="skeleton-bar" />
-              <div className="skeleton-bar short" />
-            </div>
-          ) : synopsis ? (
-            <p className="why-line">{synopsis}</p>
-          ) : synopsisError ? (
-            <p className="extra-note">{synopsisError}</p>
-          ) : (
-            <p className="extra-note">No description available yet.</p>
-          )}
+          <SectionSlot
+            reserve={RESERVE_ABOUT}
+            loading={aboutLoading}
+            skeleton={
+              <SkeletonShell shimmering={showAboutShimmer}>
+                <AboutSkeleton />
+              </SkeletonShell>
+            }
+          >
+            {synopsis ? (
+              <p className="why-line">{synopsis}</p>
+            ) : synopsisError ? (
+              <SectionError message="Could not load the summary." onRetry={onRetrySynopsis} />
+            ) : error ? (
+              <SectionError message="Could not load the summary." onRetry={onRetry} />
+            ) : (
+              <p className="extra-note">No description available yet.</p>
+            )}
+          </SectionSlot>
         </div>
-
-        {error && (
-          <div className="inline-error" role="alert">
-            <span>{error}</span>
-            <button type="button" className="reset-btn" onClick={onRetry}>
-              Retry
-            </button>
-          </div>
-        )}
 
         <div>
           <div className="section-label">Ratings</div>
-          {loading && !details ? (
-            <div className="ratings" aria-busy="true">
-              <div className="rating skeleton-box" />
-              <div className="rating skeleton-box" />
-            </div>
-          ) : scores.length > 0 ? (
-            <div className="ratings">
-              {scores.map((score) => {
-                const cap = scoreCaption(score);
-                const pct = Math.max(
-                  0,
-                  Math.min(100, Math.round((score.value / scoreMax(score.scale)) * 100)),
-                );
-                return (
-                  <div className="rating" key={score.source}>
-                    <div className="rating-row">
-                      <span>{score.label}</span>
-                      <strong>{score.display}</strong>
+          <SectionSlot
+            reserve={RESERVE_RATINGS}
+            loading={detailsLoading}
+            skeleton={
+              <SkeletonShell shimmering={showDetailsShimmer}>
+                <RatingTilesSkeleton />
+              </SkeletonShell>
+            }
+          >
+            {scores.length > 0 ? (
+              <div className="ratings">
+                {scores.map((score) => {
+                  const cap = scoreCaption(score);
+                  const pct = Math.max(
+                    0,
+                    Math.min(100, Math.round((score.value / scoreMax(score.scale)) * 100)),
+                  );
+                  return (
+                    <div className="rating" key={score.source}>
+                      <div className="rating-row">
+                        <span>{score.label}</span>
+                        <strong>{score.display}</strong>
+                      </div>
+                      {cap && <small>{cap}</small>}
+                      <GrowBar pct={pct} ariaLabel={scoreAria(score)} />
                     </div>
-                    {cap && <small>{cap}</small>}
-                    <div className="bar" role="img" aria-label={scoreAria(score)}>
-                      <i style={{ width: `${pct}%` }} />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : details?.rating ? (
-            <div className="ratings">
-              <div className="rating">
-                <div className="rating-row">
-                  <span>TMDB</span>
-                  <strong>{details.rating.toFixed(1)}/10</strong>
-                </div>
-                <div
-                  className="bar"
-                  role="img"
-                  aria-label={`TMDB ${details.rating.toFixed(1)} out of 10`}
-                >
-                  <i style={{ width: `${Math.round((details.rating / 10) * 100)}%` }} />
-                </div>
+                  );
+                })}
               </div>
-              {details.ratingsError && (
-                <div className="extra-note" style={{ alignSelf: 'center' }}>
-                  {details.ratingsError}
+            ) : details?.rating ? (
+              <div className="ratings">
+                <div className="rating">
+                  <div className="rating-row">
+                    <span>TMDB</span>
+                    <strong>{details.rating.toFixed(1)}/10</strong>
+                  </div>
+                  <GrowBar
+                    pct={Math.round((details.rating / 10) * 100)}
+                    ariaLabel={`TMDB ${details.rating.toFixed(1)} out of 10`}
+                  />
                 </div>
-              )}
-            </div>
-          ) : (
-            <p className="extra-note">
-              {details?.ratingsError ?? 'External ratings are not available for this title.'}
-            </p>
-          )}
+                {details.ratingsError && (
+                  <div className="extra-note" style={{ alignSelf: 'center' }}>
+                    {details.ratingsError}
+                  </div>
+                )}
+              </div>
+            ) : error && !details ? (
+              <SectionError message="Ratings could not be loaded." onRetry={onRetry} />
+            ) : (
+              <p className="extra-note">{details?.ratingsError ?? 'No ratings yet.'}</p>
+            )}
+          </SectionSlot>
         </div>
 
         <div>
           <div className="section-label">Cast and director</div>
-          {loading && !details ? (
-            <p className="extra-note">Loading cast and crew…</p>
-          ) : people.length > 0 ? (
-            <div
-              className="cast-row"
-              tabIndex={0}
-              role="region"
-              aria-label="Cast and director — scroll horizontally"
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  e.currentTarget.scrollBy({ left: e.key === 'ArrowLeft' ? -72 : 72 });
-                }
-              }}
-            >
-              {people.map((person) => (
-                <button
-                  key={`${person.id}-${person.role}`}
-                  type="button"
-                  className={`cast-person${person.isLead ? ' is-lead' : ''}`}
-                  title={person.name}
-                  aria-label={`${person.isLead ? 'Show titles by' : 'Show titles with'} ${person.name}`}
-                  onClick={() => onSelectPerson(person.id, person.name, person.role)}
-                >
-                  <PortraitAvatar
-                    name={person.name}
-                    profileUrl={person.profileUrl}
-                    isLead={person.isLead}
-                  />
-                  <span className="cast-name">{person.name}</span>
-                  <span className="cast-role">{person.role}</span>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <p className="extra-note">No cast details available.</p>
-          )}
+          <SectionSlot
+            reserve={RESERVE_CAST}
+            loading={detailsLoading}
+            skeleton={
+              <SkeletonShell shimmering={showDetailsShimmer}>
+                <CastSkeleton />
+              </SkeletonShell>
+            }
+          >
+            {people.length > 0 ? (
+              <div
+                className="cast-row"
+                tabIndex={0}
+                role="region"
+                aria-label="Cast and director — scroll horizontally"
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.currentTarget.scrollBy({ left: e.key === 'ArrowLeft' ? -72 : 72 });
+                  }
+                }}
+              >
+                {people.map((person) => (
+                  <button
+                    key={`${person.id}-${person.role}`}
+                    type="button"
+                    className={`cast-person${person.isLead ? ' is-lead' : ''}`}
+                    title={person.name}
+                    aria-label={`${person.isLead ? 'Show titles by' : 'Show titles with'} ${person.name}`}
+                    onClick={() => onSelectPerson(person.id, person.name, person.role)}
+                  >
+                    <PortraitAvatar
+                      name={person.name}
+                      profileUrl={person.profileUrl}
+                      isLead={person.isLead}
+                    />
+                    <span className="cast-name">{person.name}</span>
+                    <span className="cast-role">{person.role}</span>
+                  </button>
+                ))}
+              </div>
+            ) : error && !details ? (
+              <SectionError message="Cast could not be loaded." onRetry={onRetry} />
+            ) : (
+              <p className="extra-note">No cast details available.</p>
+            )}
+          </SectionSlot>
         </div>
 
         <div>
           <div className="section-label">Where to watch in India</div>
-          {loading && !details ? (
-            <p className="extra-note">Checking streaming availability…</p>
-          ) : hasAnyWatch && wp ? (
-            <div className="watch-groups">
-              {hasFlatrate && (
-                <div className="watch-group">
-                  <span className="watch-sublabel">Stream</span>
-                  <div className="chips">
-                    {wp.flatrate.map((p) => (
-                      <span className="chip" key={`f-${p}`}>
-                        {p}
-                      </span>
-                    ))}
+          <SectionSlot
+            reserve={RESERVE_WATCH}
+            loading={detailsLoading}
+            skeleton={
+              <SkeletonShell shimmering={showDetailsShimmer}>
+                <WatchSkeleton />
+              </SkeletonShell>
+            }
+          >
+            {error && !details ? (
+              <SectionError message="Availability could not be loaded." onRetry={onRetry} />
+            ) : hasAnyWatch && wp ? (
+              <div className="watch-groups">
+                {hasFlatrate && (
+                  <div className="watch-group">
+                    <span className="watch-sublabel">Stream</span>
+                    <div className="chips">
+                      {wp.flatrate.map((p) => (
+                        <span className="chip" key={`f-${p}`}>
+                          {p}
+                        </span>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
-              {hasRent && (
-                <div className="watch-group">
-                  <span className="watch-sublabel">Rent</span>
-                  <div className="chips">
-                    {wp.rent.map((p) => (
-                      <span className="chip chip-secondary" key={`r-${p}`}>
-                        {p}
-                      </span>
-                    ))}
+                )}
+                {hasRent && (
+                  <div className="watch-group">
+                    <span className="watch-sublabel">Rent</span>
+                    <div className="chips">
+                      {wp.rent.map((p) => (
+                        <span className="chip chip-secondary" key={`r-${p}`}>
+                          {p}
+                        </span>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
-              {hasBuy && (
-                <div className="watch-group">
-                  <span className="watch-sublabel">Buy</span>
-                  <div className="chips">
-                    {wp.buy.map((p) => (
-                      <span className="chip chip-secondary" key={`b-${p}`}>
-                        {p}
-                      </span>
-                    ))}
+                )}
+                {hasBuy && (
+                  <div className="watch-group">
+                    <span className="watch-sublabel">Buy</span>
+                    <div className="chips">
+                      {wp.buy.map((p) => (
+                        <span className="chip chip-secondary" key={`b-${p}`}>
+                          {p}
+                        </span>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
-              <div className="jw-credit">Streaming data by JustWatch</div>
-            </div>
-          ) : (
-            <div className="watch-groups">
-              <p className="extra-note">Not currently listed on streaming platforms in India.</p>
-              <div className="jw-credit">Streaming data by JustWatch</div>
-            </div>
-          )}
+                )}
+                <div className="jw-credit">Streaming data by JustWatch</div>
+              </div>
+            ) : (
+              <div className="watch-groups">
+                <p className="extra-note">Not currently listed on streaming platforms in India.</p>
+                <div className="jw-credit">Streaming data by JustWatch</div>
+              </div>
+            )}
+          </SectionSlot>
         </div>
 
-        {details && details.genres.length > 0 && (
+        {(detailsLoading || (details && details.genres.length > 0) || (error && !details)) && (
           <div>
             <div className="section-label">Genres</div>
-            <div className="chips">
-              {details.genres.map((g) => (
-                <span className="chip chip-secondary" key={g}>
-                  {g}
-                </span>
-              ))}
-            </div>
+            <SectionSlot
+              reserve={RESERVE_GENRES}
+              loading={detailsLoading}
+              skeleton={
+                <SkeletonShell shimmering={showDetailsShimmer}>
+                  <GenreChipsSkeleton />
+                </SkeletonShell>
+              }
+            >
+              {error && !details ? (
+                <SectionError message="Genres could not be loaded." onRetry={onRetry} />
+              ) : details ? (
+                <div className="chips">
+                  {details.genres.map((g) => (
+                    <span className="chip chip-secondary" key={g}>
+                      {g}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="extra-note">No genres available.</p>
+              )}
+            </SectionSlot>
           </div>
         )}
 

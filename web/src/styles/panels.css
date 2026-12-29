@@ -149,6 +149,7 @@
   border: 1px solid color-mix(in srgb, var(--blue) 18%, transparent);
   background: var(--glass);
   transition: border-color 0.15s, background 0.15s;
+  animation: section-in 0.2s ease both;
 }
 
 .media-row:hover,

@@ -407,6 +407,45 @@ export function App() {
     [nav],
   );
 
+  const prefetchFromSearch = useCallback(
+    (r: SearchResult) => {
+      nav.prefetchTitle({
+        key: titleKey(r.type, r.id),
+        id: r.id,
+        type: r.type,
+        title: r.title,
+        year: r.year,
+        overview: '',
+        posterUrl: r.posterUrl,
+        rating: r.rating,
+        votes: 0,
+        mood: 'daylight',
+        ignored: null,
+      });
+    },
+    [nav],
+  );
+
+  const prefetchFromLibrary = useCallback(
+    (item: LibraryItem) => {
+      if (!item.type || item.id === null) return;
+      nav.prefetchTitle({
+        key: titleKey(item.type, item.id),
+        id: item.id,
+        type: item.type,
+        title: item.title,
+        year: item.year,
+        overview: '',
+        posterUrl: item.posterUrl,
+        rating: null,
+        votes: 0,
+        mood: 'daylight',
+        ignored: null,
+      });
+    },
+    [nav],
+  );
+
   const openFromLibrary = useCallback(
     (item: LibraryItem) => {
       if (!item.type || item.id === null) return;
@@ -510,6 +549,7 @@ export function App() {
           isVault={nav.activeView === 'vault' && nav.subset.kind === 'none'}
           reactions={rx.reactions}
           onSelectTitle={(item) => void nav.loadTitle(item)}
+          onPrefetchTitle={nav.prefetchTitle}
         />
       ) : (
         <StageCanvas
@@ -524,6 +564,7 @@ export function App() {
           canvasRef={canvasRef}
           getScrollContainer={() => nav.detailScrollRef.current}
           onSelectTitle={(item) => void nav.loadTitle(item)}
+          onPrefetchTitle={nav.prefetchTitle}
           onBackgroundClick={nav.closeDetail}
           onWebGLUnavailable={() => setWebglUnavailable(true)}
         />
@@ -579,6 +620,7 @@ export function App() {
           onNewChat={chat.handleNewChat}
           onOpenTaste={() => openLibrary('taste')}
           onOpenTitle={(t) => void nav.loadTitle(shownToStage(t))}
+          onPrefetchTitle={(t) => nav.prefetchTitle(shownToStage(t))}
           onHighlightTitle={setHighlightKey}
           onUndoMemory={(mid, entry) => void chat.handleUndoMemoryChip(mid, entry)}
           onRetry={(t) => void chat.sendChatMessage(t)}
@@ -590,6 +632,7 @@ export function App() {
           busy={chat.chatBusy}
           statusPrefix={statusPrefix}
           statusLabel={statusLabel}
+          personLoading={nav.personLoading}
           isPersonView={Boolean(currentPerson || nav.personLoading)}
           hasChatMessages={chat.chatMessages.length > 0}
           fallbackMode={webglUnavailable}
@@ -662,6 +705,7 @@ export function App() {
         onRetry={() => {
           if (nav.selectedItem) void nav.loadTitle(nav.selectedItem);
         }}
+        onRetrySynopsis={nav.retrySynopsis}
         onSelectPerson={(id, name, role) => void nav.handleSelectPerson(id, name, role)}
         onToggleOpinion={(kind) => {
           if (!nav.selectedItem) return;
@@ -690,6 +734,7 @@ export function App() {
         onRetryLibrary={() => void rx.loadLibrary()}
         onRetryTaste={() => void rx.loadTasteList()}
         onOpenTitle={openFromLibrary}
+        onPrefetchTitle={prefetchFromLibrary}
         onToggleOpinion={(target, kind) => void rx.toggleOpinion(target, kind)}
         onRemoveItem={(item) => {
           if (item.type && item.id !== null) {
@@ -709,6 +754,7 @@ export function App() {
         savingKeys={rx.savingKeys}
         onClose={closeSearch}
         onOpenTitle={openFromSearch}
+        onPrefetchTitle={prefetchFromSearch}
         onToggleOpinion={(target, kind) => void rx.toggleOpinion(target, kind)}
       />
     </>

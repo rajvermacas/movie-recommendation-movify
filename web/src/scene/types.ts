@@ -12,6 +12,7 @@ export type VaultBadgePos = {
 
 export type SceneCallbacks = {
   onSelectTitle: (item: StageTitle) => void;
+  onHoverTitle?: (item: StageTitle) => void;
   onBackgroundClick: () => void;
   onVaultBadges?: (badges: VaultBadgePos[]) => void;
   getScrollContainer?: () => HTMLElement | null;

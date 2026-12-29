@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import type { StageTitle, TitleReactionState } from '../types';
 import { itemPosterColors, toW342PosterUrl } from '../posterArt';
 
@@ -6,9 +7,22 @@ type Props = {
   isVault: boolean;
   reactions: Record<string, TitleReactionState>;
   onSelectTitle: (item: StageTitle) => void;
+  onPrefetchTitle?: (item: StageTitle) => void;
 };
 
-export function FallbackGrid({ titles, isVault, reactions, onSelectTitle }: Props) {
+export function FallbackGrid({ titles, isVault, reactions, onSelectTitle, onPrefetchTitle }: Props) {
+  const hoverTimerRef = useRef<number | null>(null);
+  const startHover = (item: StageTitle) => {
+    if (!onPrefetchTitle) return;
+    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = window.setTimeout(() => onPrefetchTitle(item), 150);
+  };
+  const stopHover = () => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+  };
   return (
     <div id="fallback" className="show">
       <div className="fallback-head">
@@ -29,6 +43,8 @@ export function FallbackGrid({ titles, isVault, reactions, onSelectTitle }: Prop
               }}
               aria-label={`Open details for ${item.title}${item.year ? `, ${item.year}` : ''}`}
               onClick={() => onSelectTitle(item)}
+              onMouseEnter={() => startHover(item)}
+              onMouseLeave={stopHover}
             >
               {poster && (
                 <img

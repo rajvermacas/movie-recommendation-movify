@@ -5,8 +5,9 @@ import type {
   TitleDetailsResponse,
 } from '../types';
 import { titleKey } from '../types';
-import { fetchPerson, fetchSynopsis, fetchTitleDetails } from '../api';
+import { fetchPerson, fetchSynopsis } from '../api';
 import { inferMoodFromGenres } from '../moods';
+import { prefetchTitleDetails, requestTitleDetails } from '../titleCache';
 
 export type SubsetMode =
   | { kind: 'none' }
@@ -51,6 +52,48 @@ export function useNavigation({ setMood, closeChatOnMobile, focusStage }: Params
   const personReqRef = useRef<AbortController | null>(null);
   const personSeqRef = useRef(0);
   const detailScrollRef = useRef<HTMLDivElement | null>(null);
+  const selectedItemRef = useRef<StageTitle | null>(null);
+  selectedItemRef.current = selectedItem;
+
+  const loadSynopsisFor = useCallback(async (item: StageTitle) => {
+    const sCtrl = new AbortController();
+    synopsisReqRef.current = sCtrl;
+    const sSeq = ++synopsisSeqRef.current;
+    setSynopsisLoading(true);
+    setSynopsisError(null);
+    let timedOut = false;
+    const timer = window.setTimeout(() => {
+      timedOut = true;
+      sCtrl.abort();
+    }, 15_000);
+    try {
+      const sRes = await fetchSynopsis(item.type, item.id, sCtrl.signal);
+      if (sCtrl.signal.aborted || sSeq !== synopsisSeqRef.current) return;
+      setSynopsis(sRes.synopsis);
+    } catch (sErr) {
+      if (sSeq !== synopsisSeqRef.current) return;
+      if (!timedOut && (sErr as Error)?.name === 'AbortError') return;
+      setSynopsisError(
+        timedOut
+          ? 'Could not load the summary.'
+          : sErr instanceof Error
+            ? sErr.message
+            : 'Could not load description.',
+      );
+    } finally {
+      window.clearTimeout(timer);
+      if (sSeq === synopsisSeqRef.current) setSynopsisLoading(false);
+    }
+  }, []);
+
+  const retrySynopsis = useCallback(() => {
+    const item = selectedItemRef.current;
+    if (item) void loadSynopsisFor(item);
+  }, [loadSynopsisFor]);
+
+  const prefetchTitle = useCallback((item: StageTitle) => {
+    void prefetchTitleDetails(item.type, item.id).catch(() => undefined);
+  }, []);
 
   const cancelPendingPerson = useCallback(() => {
     personReqRef.current?.abort();
@@ -63,6 +106,9 @@ export function useNavigation({ setMood, closeChatOnMobile, focusStage }: Params
     async (item: StageTitle) => {
       detailReqRef.current?.abort();
       synopsisReqRef.current?.abort();
+      // Invalidate any synopsis still in flight for the previous title so its
+      // late answer can never overwrite the new title's About section.
+      synopsisSeqRef.current += 1;
       const ctrl = new AbortController();
       detailReqRef.current = ctrl;
       const reqSeq = ++detailSeqRef.current;
@@ -82,7 +128,7 @@ export function useNavigation({ setMood, closeChatOnMobile, focusStage }: Params
       }
 
       try {
-        const details = await fetchTitleDetails(item.type, item.id, ctrl.signal);
+        const details = await requestTitleDetails(item.type, item.id, true);
         if (ctrl.signal.aborted || reqSeq !== detailSeqRef.current) return;
         setSelectedDetails(details);
         const serverMood = details.mood ?? inferMoodFromGenres(details.genreIds);
@@ -100,31 +146,16 @@ export function useNavigation({ setMood, closeChatOnMobile, focusStage }: Params
             : prev,
         );
 
-        // Spoiler-free synopsis handling (Part C)
+        // Spoiler-free synopsis handling (Part C). Never prefetched; fetched
+        // only after the title itself is open (or via its section Retry).
         if (typeof details.synopsis === 'string' && details.synopsis.trim()) {
           setSynopsis(details.synopsis);
           setSynopsisLoading(false);
         } else {
-          const sCtrl = new AbortController();
-          synopsisReqRef.current = sCtrl;
-          const sSeq = ++synopsisSeqRef.current;
-          setSynopsisLoading(true);
-          try {
-            const sRes = await fetchSynopsis(item.type, item.id, sCtrl.signal);
-            if (sCtrl.signal.aborted || sSeq !== synopsisSeqRef.current) return;
-            setSynopsis(sRes.synopsis);
-          } catch (sErr) {
-            if ((sErr as Error)?.name === 'AbortError') return;
-            if (sSeq !== synopsisSeqRef.current) return;
-            setSynopsisError(
-              sErr instanceof Error ? sErr.message : 'Could not load description.',
-            );
-          } finally {
-            if (sSeq === synopsisSeqRef.current) setSynopsisLoading(false);
-          }
+          await loadSynopsisFor(item);
         }
       } catch (err) {
-        if ((err as Error)?.name === 'AbortError') return;
+        if (ctrl.signal.aborted) return;
         if (reqSeq !== detailSeqRef.current) return;
         setDetailError(err instanceof Error ? err.message : 'Could not load title details.');
       } finally {
@@ -133,7 +164,7 @@ export function useNavigation({ setMood, closeChatOnMobile, focusStage }: Params
         }
       }
     },
-    [closeChatOnMobile, setMood],
+    [closeChatOnMobile, loadSynopsisFor, setMood],
   );
 
   const closeDetail = useCallback(() => {
@@ -166,6 +197,11 @@ export function useNavigation({ setMood, closeChatOnMobile, focusStage }: Params
       closeDetail();
       setMood('daylight');
 
+      let personTimedOut = false;
+      const personTimer = window.setTimeout(() => {
+        personTimedOut = true;
+        ctrl.abort();
+      }, 15_000);
       try {
         const person = await fetchPerson(id, ctrl.signal);
         if (ctrl.signal.aborted || reqSeq !== personSeqRef.current) return;
@@ -216,11 +252,18 @@ export function useNavigation({ setMood, closeChatOnMobile, focusStage }: Params
         );
         setSubsetFocusToken((n) => n + 1);
       } catch (err) {
-        if ((err as Error)?.name === 'AbortError') return;
+        if (!personTimedOut && (err as Error)?.name === 'AbortError') return;
         if (reqSeq !== personSeqRef.current) return;
-        setPersonError(err instanceof Error ? err.message : `Could not load ${name}'s titles.`);
+        setPersonError(
+          personTimedOut
+            ? `Could not load ${name}'s titles.`
+            : err instanceof Error
+              ? err.message
+              : `Could not load ${name}'s titles.`,
+        );
         if (originItem) void loadTitle(originItem);
       } finally {
+        window.clearTimeout(personTimer);
         if (reqSeq === personSeqRef.current) {
           setPersonLoading(false);
           personReqRef.current = null;
@@ -275,6 +318,8 @@ export function useNavigation({ setMood, closeChatOnMobile, focusStage }: Params
     detailScrollRef,
     cancelPendingPerson,
     loadTitle,
+    retrySynopsis,
+    prefetchTitle,
     closeDetail,
     handleSelectPerson,
     handlePersonBack,

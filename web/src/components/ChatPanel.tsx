@@ -17,6 +17,7 @@ type Props = {
   onNewChat: () => void;
   onOpenTaste: () => void;
   onOpenTitle: (item: ShownTitle) => void;
+  onPrefetchTitle?: (item: ShownTitle) => void;
   onHighlightTitle: (key: string | null) => void;
   onUndoMemory: (messageId: string, entry: TasteEntry) => void;
   onRetry: (text: string) => void;
@@ -61,12 +62,25 @@ export function ChatPanel({
   onNewChat,
   onOpenTaste,
   onOpenTitle,
+  onPrefetchTitle,
   onHighlightTitle,
   onUndoMemory,
   onRetry,
 }: Props) {
   const logRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+  const startHoverPrefetch = (t: ShownTitle) => {
+    if (!onPrefetchTitle) return;
+    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = window.setTimeout(() => onPrefetchTitle(t), 150);
+  };
+  const stopHoverPrefetch = () => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
     const el = logRef.current;
@@ -211,8 +225,14 @@ export function ChatPanel({
                             key={key}
                             type="button"
                             className="chip chat-chip"
-                            onMouseEnter={() => onHighlightTitle(key)}
-                            onMouseLeave={() => onHighlightTitle(null)}
+                            onMouseEnter={() => {
+                              onHighlightTitle(key);
+                              startHoverPrefetch(t);
+                            }}
+                            onMouseLeave={() => {
+                              onHighlightTitle(null);
+                              stopHoverPrefetch();
+                            }}
                             onFocus={() => onHighlightTitle(key)}
                             onBlur={() => onHighlightTitle(null)}
                             onClick={() => onOpenTitle(t)}

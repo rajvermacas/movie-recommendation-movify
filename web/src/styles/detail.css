@@ -454,3 +454,243 @@
   font-weight: 700;
   line-height: 1;
 }
+
+/* --- Skeleton loading states (title card, shared with panels) --- */
+
+.meta {
+  min-height: 19px;
+}
+
+.section-slot {
+  overflow: hidden;
+  transition: height 0.25s ease;
+}
+
+.section-fade {
+  animation: section-in 0.2s ease both;
+}
+
+@keyframes section-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.skeleton-shell {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.skeleton-shell.is-shimmering {
+  opacity: 1;
+}
+
+.skel {
+  display: block;
+  border-radius: 99px;
+  background: linear-gradient(
+    100deg,
+    color-mix(in srgb, var(--blue) 26%, transparent) 35%,
+    color-mix(in srgb, var(--pink) 42%, transparent) 50%,
+    color-mix(in srgb, var(--blue) 26%, transparent) 65%
+  );
+  background-size: 220% 100%;
+  background-position: 120% 0;
+}
+
+.skeleton-shell.is-shimmering .skel {
+  animation: skel-shimmer 1.5s ease-in-out infinite;
+}
+
+@keyframes skel-shimmer {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -120% 0;
+  }
+}
+
+.skel-line {
+  height: 12px;
+}
+
+.skel-line-sm {
+  height: 10px;
+}
+
+.skel-line.w40,
+.skel-label {
+  height: 11px;
+}
+
+.skel-line.w60,
+.skel-value {
+  height: 13px;
+}
+
+.skel-line.w92 {
+  width: 92%;
+}
+
+.skel-line.w64 {
+  width: 64%;
+}
+
+.skel-line.w40 {
+  width: 40%;
+}
+
+.skel-line.w60 {
+  width: 60%;
+}
+
+.skel-line.w100 {
+  width: 100%;
+}
+
+.skel-about {
+  height: 67px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.skel-label {
+  align-self: center;
+}
+
+.skel-value {
+  width: 34px;
+  align-self: center;
+}
+
+.skel-caption {
+  height: 9px;
+  width: 46%;
+  margin-top: 6px;
+}
+
+.rating {
+  min-height: 64px;
+}
+
+.skel-fill {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--blue) 55%, transparent),
+    color-mix(in srgb, var(--pink) 55%, transparent)
+  );
+}
+
+.bar i {
+  transition: width 0.6s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.skel-cast-row {
+  pointer-events: none;
+}
+
+.skel-cast-person {
+  cursor: default;
+  align-items: center;
+}
+
+.skel-round {
+  border-radius: 50%;
+}
+
+.skel-name-line {
+  height: 10px;
+  margin-top: 7px;
+}
+
+.skel-name-line.short {
+  margin-top: 5px;
+}
+
+.skel-role-line {
+  height: 9px;
+  width: 36px;
+  margin-top: 6px;
+}
+
+.skel-sublabel {
+  height: 10px;
+  width: 64px;
+}
+
+.skel-chip {
+  height: 27px;
+}
+
+.skel-credit {
+  height: 10px;
+  width: 118px;
+}
+
+.skel-pill {
+  height: 30px;
+  width: 86px;
+}
+
+.skel-pill.short {
+  width: 64px;
+}
+
+.skel-thumb {
+  border-radius: 9px;
+}
+
+.media-row-skel {
+  cursor: default;
+}
+
+.skel-taste-entry {
+  padding-top: 14px;
+}
+
+.section-retry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.portrait-img {
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.portrait-img.is-loaded {
+  opacity: 1;
+}
+
+.status-skel-bar {
+  width: 150px;
+  height: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shell.is-shimmering .skel {
+    animation: none;
+  }
+
+  .bar i {
+    transition: none;
+  }
+
+  .section-slot {
+    transition: none;
+  }
+
+  .section-fade {
+    animation: none;
+  }
+}

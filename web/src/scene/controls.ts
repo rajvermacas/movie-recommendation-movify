@@ -16,6 +16,7 @@ export type ControlsDeps = {
   isSmallSet: () => boolean;
   skipIntro: () => void;
   onSelectTitle: (item: StageTitle) => void;
+  onHoverTitle?: (item: StageTitle) => void;
   onBackgroundClick: () => void;
 };
 
@@ -78,6 +79,9 @@ export class GlobeControls {
   private pinchDist = 0;
   private pinching = false;
   private pinchMoved = false;
+  private hoverPendingKey: string | null = null;
+  private hoverFiredKey: string | null = null;
+  private hoverDeadline = 0;
   private pinchStartDist = 0;
   private pinchStartTargetDist = 0;
   private pointerMoved = false;
@@ -257,12 +261,32 @@ export class GlobeControls {
       this.pointerMoved = false;
       if (!this.dragging && this.pointerInside) {
         this.deps.scene.updateMatrixWorld();
+        const prevKey = this.hoveredKey;
         this.hoveredKey = this.pickAt();
         this.deps.canvas.classList.toggle('pointing', Boolean(this.hoveredKey));
+        if (this.hoveredKey !== prevKey) {
+          this.hoverPendingKey = this.hoveredKey;
+          this.hoverFiredKey = null;
+          this.hoverDeadline = performance.now() + 150;
+        }
       } else {
         this.hoveredKey = null;
+        this.hoverPendingKey = null;
+        this.hoverFiredKey = null;
         this.deps.canvas.classList.remove('pointing');
       }
+    }
+    // Pointer resting on the same poster for ~150 ms starts its prefetch.
+    if (
+      this.hoveredKey &&
+      this.hoverPendingKey === this.hoveredKey &&
+      this.hoverFiredKey !== this.hoveredKey &&
+      !this.dragging &&
+      performance.now() >= this.hoverDeadline
+    ) {
+      const card = this.deps.getCardByKey(this.hoveredKey);
+      if (card) this.deps.onHoverTitle?.(card.item);
+      this.hoverFiredKey = this.hoveredKey;
     }
   }
 

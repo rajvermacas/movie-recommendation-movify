@@ -4,6 +4,7 @@ import { titleKey } from '../types';
 import { fetchSearch } from '../api';
 import { toW342PosterUrl } from '../posterArt';
 import { ReactionButtons } from './ReactionButtons';
+import { MediaRowSkeleton, SkeletonShell, useDelayedFlag } from './Skeleton';
 
 type Props = {
   open: boolean;
@@ -11,6 +12,7 @@ type Props = {
   savingKeys: Record<string, boolean>;
   onClose: () => void;
   onOpenTitle: (result: SearchResult) => void;
+  onPrefetchTitle?: (result: SearchResult) => void;
   onToggleOpinion: (
     target: { type: SearchResult['type']; id: number; title: string },
     kind: OpinionKind,
@@ -38,6 +40,7 @@ export function SearchPanel({
   savingKeys,
   onClose,
   onOpenTitle,
+  onPrefetchTitle,
   onToggleOpinion,
 }: Props) {
   const [query, setQuery] = useState('');
@@ -47,6 +50,7 @@ export function SearchPanel({
   const [activeIndex, setActiveIndex] = useState(-1);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const seqRef = useRef(0);
 
@@ -97,6 +101,8 @@ export function SearchPanel({
       window.clearTimeout(timer);
     };
   }, [open, query]);
+
+  const showSearchShimmer = useDelayedFlag(open && loading && results.length === 0, 120);
 
   if (!open) return null;
 
@@ -175,15 +181,25 @@ export function SearchPanel({
           </div>
         )}
 
-        <div className="panel-scroll" role="list" aria-label="Search results">
+        <div className="panel-scroll" role="list" aria-label="Search results" aria-busy={loading || undefined}>
           {trimmed.length < 2 ? (
             <div className="panel-empty">
               Type at least 2 characters to search TMDB films and series. Titles you already watched or disliked appear here so you can update them.
             </div>
           ) : loading && results.length === 0 ? (
-            <div className="panel-empty" aria-busy="true">
-              Searching…
-            </div>
+            <>
+              <span className="sr-only" role="status">
+                Searching…
+              </span>
+              <SkeletonShell shimmering={showSearchShimmer}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <MediaRowSkeleton />
+                  <MediaRowSkeleton />
+                  <MediaRowSkeleton />
+                  <MediaRowSkeleton />
+                </div>
+              </SkeletonShell>
+            </>
           ) : results.length === 0 ? (
             <div className="panel-empty">No matches found for “{trimmed}”.</div>
           ) : (
@@ -205,6 +221,17 @@ export function SearchPanel({
                     type="button"
                     className="media-row-main"
                     onClick={() => onOpenTitle(item)}
+                    onMouseEnter={() => {
+                      if (!onPrefetchTitle) return;
+                      if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+                      hoverTimerRef.current = window.setTimeout(() => onPrefetchTitle(item), 150);
+                    }}
+                    onMouseLeave={() => {
+                      if (hoverTimerRef.current !== null) {
+                        window.clearTimeout(hoverTimerRef.current);
+                        hoverTimerRef.current = null;
+                      }
+                    }}
                   >
                     <Thumb url={item.posterUrl} title={item.title} />
                     <span className="media-info">

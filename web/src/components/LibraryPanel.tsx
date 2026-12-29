@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   LibraryItem,
   LibraryTab,
@@ -10,6 +10,7 @@ import { titleKey } from '../types';
 import { plainMemory, plainMemorySentence } from '../format';
 import { toW342PosterUrl } from '../posterArt';
 import { ReactionButtons } from './ReactionButtons';
+import { MediaRowSkeleton, SkeletonShell, TasteRowSkeleton, useDelayedFlag } from './Skeleton';
 
 type Props = {
   open: boolean;
@@ -29,6 +30,7 @@ type Props = {
   onRetryLibrary: () => void;
   onRetryTaste: () => void;
   onOpenTitle: (item: LibraryItem) => void;
+  onPrefetchTitle?: (item: LibraryItem) => void;
   onToggleOpinion: (
     target: { type: NonNullable<LibraryItem['type']>; id: number; title: string },
     kind: OpinionKind,
@@ -72,6 +74,7 @@ export function LibraryPanel({
   onRetryLibrary,
   onRetryTaste,
   onOpenTitle,
+  onPrefetchTitle,
   onToggleOpinion,
   onRemoveItem,
   onUndo,
@@ -80,6 +83,9 @@ export function LibraryPanel({
 }: Props) {
   const [filter, setFilter] = useState('');
   const [armed, setArmed] = useState(false);
+  const showLibShimmer = useDelayedFlag(loading && items.length === 0, 120);
+  const showTasteShimmer = useDelayedFlag(tasteLoading && tasteEntries.length === 0, 120);
+  const hoverTimerRef = useRef<number | null>(null);
 
   // Reset confirmation state whenever the panel closes — even via Escape (rweb.md #3)
   useEffect(() => {
@@ -200,11 +206,21 @@ export function LibraryPanel({
                 </button>
               </div>
             )}
-            <div className="panel-scroll" role="tabpanel" aria-label={tab}>
+            <div className="panel-scroll" role="tabpanel" aria-label={tab} aria-busy={loading || undefined}>
               {loading && items.length === 0 ? (
-                <div className="panel-empty" aria-busy="true">
-                  Loading your library…
-                </div>
+                <>
+                  <span className="sr-only" role="status">
+                    Loading your library…
+                  </span>
+                  <SkeletonShell shimmering={showLibShimmer}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <MediaRowSkeleton />
+                      <MediaRowSkeleton />
+                      <MediaRowSkeleton />
+                      <MediaRowSkeleton />
+                    </div>
+                  </SkeletonShell>
+                </>
               ) : visibleItems.length === 0 ? (
                 <div className="panel-empty">
                   {needle
@@ -233,6 +249,17 @@ export function LibraryPanel({
                         disabled={!hasTmdb}
                         onClick={() => {
                           if (hasTmdb) onOpenTitle(item);
+                        }}
+                        onMouseEnter={() => {
+                          if (!hasTmdb || !onPrefetchTitle) return;
+                          if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+                          hoverTimerRef.current = window.setTimeout(() => onPrefetchTitle(item), 150);
+                        }}
+                        onMouseLeave={() => {
+                          if (hoverTimerRef.current !== null) {
+                            window.clearTimeout(hoverTimerRef.current);
+                            hoverTimerRef.current = null;
+                          }
                         }}
                       >
                         <LibThumb url={item.posterUrl} title={item.title} />
@@ -291,11 +318,18 @@ export function LibraryPanel({
                 </button>
               </div>
             )}
-            <div className="panel-scroll" role="tabpanel" aria-label="Taste notes">
+            <div className="panel-scroll" role="tabpanel" aria-label="Taste notes" aria-busy={tasteLoading || undefined}>
               {tasteLoading && tasteEntries.length === 0 ? (
-                <div className="panel-empty" aria-busy="true">
-                  Loading your taste notes…
-                </div>
+                <>
+                  <span className="sr-only" role="status">
+                    Loading your taste notes…
+                  </span>
+                  <SkeletonShell shimmering={showTasteShimmer}>
+                    <TasteRowSkeleton />
+                    <TasteRowSkeleton />
+                    <TasteRowSkeleton />
+                  </SkeletonShell>
+                </>
               ) : visibleNotes.length === 0 ? (
                 <div className="panel-empty">
                   {needle

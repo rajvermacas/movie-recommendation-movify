@@ -1,9 +1,12 @@
+import { SkeletonShell, useDelayedFlag } from './Skeleton';
+
 type Props = {
   chatOpen: boolean;
   draft: string;
   busy: boolean;
   statusPrefix: string | null;
   statusLabel: string | null;
+  personLoading?: boolean;
   isPersonView: boolean;
   hasChatMessages: boolean;
   fallbackMode: boolean;
@@ -21,6 +24,7 @@ export function PromptDock({
   busy,
   statusPrefix,
   statusLabel,
+  personLoading = false,
   isPersonView,
   hasChatMessages,
   fallbackMode,
@@ -31,6 +35,7 @@ export function PromptDock({
   onReset,
   onBack,
 }: Props) {
+  const showPersonShimmer = useDelayedFlag(personLoading, 120);
   return (
     <div className={`bottom-dock${chatOpen ? ' chat-docked' : ''}`}>
       {statusLabel && (
@@ -39,10 +44,19 @@ export function PromptDock({
           role="status"
           aria-live="polite"
         >
-          <span className="status-text">
-            {statusPrefix && <span>{statusPrefix}</span>}
-            <strong>{statusLabel}</strong>
-          </span>
+          {personLoading ? (
+            <span className="status-text" aria-busy="true">
+              <SkeletonShell shimmering={showPersonShimmer}>
+                <span className="skel status-skel-bar" />
+              </SkeletonShell>
+              <span className="sr-only">Loading filmography…</span>
+            </span>
+          ) : (
+            <span className="status-text">
+              {statusPrefix && <span>{statusPrefix}</span>}
+              <strong>{statusLabel}</strong>
+            </span>
+          )}
           {isPersonView ? (
             <button className="reset-btn" type="button" onClick={onBack}>
               Back
