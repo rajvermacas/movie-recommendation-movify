@@ -98,6 +98,9 @@ function easeInOut(p: number): number {
   return p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
 }
 
+/** Vertical flattening of the poster sphere. */
+const Y_FLATTEN = 0.48;
+
 export class PosterCardManager {
   readonly cards = new Map<string, CardRecord>();
   list: CardRecord[] = [];
@@ -1028,7 +1031,13 @@ export class PosterCardManager {
       this.centreTmp.set(0, params.compY, 0);
       for (let i = 0; i < this.list.length; i++) {
         const m = this.list[i].mesh;
-        m.position.sub(this.centreTmp).applyQuaternion(this.dqQuat).add(this.centreTmp);
+        // The layout is flattened vertically: rotate in sphere space, or
+        // posters land off target and creep up/down after the spin ends.
+        m.position.sub(this.centreTmp);
+        m.position.y /= Y_FLATTEN;
+        m.position.applyQuaternion(this.dqQuat);
+        m.position.y *= Y_FLATTEN;
+        m.position.add(this.centreTmp);
       }
     }
     this.prevQuat.copy(params.globeQuat);
@@ -1042,7 +1051,7 @@ export class PosterCardManager {
 
       c.targetPos.set(
         this.scratch.x,
-        params.compY + this.scratch.y * 0.48 + bob,
+        params.compY + this.scratch.y * Y_FLATTEN + bob,
         this.scratch.z,
       );
       const aHoriz = Math.atan2(this.scratch2.x, this.scratch2.z);
