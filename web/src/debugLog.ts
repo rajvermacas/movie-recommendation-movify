@@ -9,11 +9,20 @@ function makeId(prefix: string): string {
 export const sessionId = makeId('sess');
 export function newRequestId(): string { return makeId('req'); }
 
-const SECRET_KEY_RE = /(api[-_]?key|access[-_]?token|auth|token|secret|password|passwd|credential|cookie)/i;
+const SECRET_KEY_RE = /(api[-_]?key|access[-_]?token|auth|token|secret|password|passwd|credential|cookie|session[-_]?key)/i;
+// Same redactor as the server (server/src/debugLog.ts), plus URL fragments.
+const BEARER_RE = /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi;
+const BASIC_RE = /\bBasic\s+[A-Za-z0-9._~+/=-]{4,}/gi;
+const COOKIE_RE = /((?:^|[\s,;])cookie\s*[:=]\s*)(?:[^\s;,}=]+=[^;,}\s]*;?\s*)+/gi;
+const KV_RE = /([A-Za-z0-9_-]*(?:api[-_]?key|access[-_]?token|auth|token|secret|password|passwd|cookie)[A-Za-z0-9_-]*\s*[:=]\s*)([^\s&,;'"\]]{4,})/gi;
+const URLQ_RE = /([?&#][A-Za-z0-9_-]*(?:api[-_]?key|access[-_]?token|auth|token|secret|password|passwd|cookie)[A-Za-z0-9_-]*=)([^&\s#]{4,})/gi;
 export function redactString(s: string): string {
   return s
-    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]')
-    .replace(/([?&][A-Za-z0-9_-]*(?:api[-_]?key|access[-_]?token|auth|token|secret|password)[A-Za-z0-9_-]*=)([^&\s]{4,})/gi, '$1[REDACTED]')
+    .replace(BASIC_RE, 'Basic [REDACTED]')
+    .replace(BEARER_RE, 'Bearer [REDACTED]')
+    .replace(COOKIE_RE, '$1[REDACTED]')
+    .replace(URLQ_RE, '$1[REDACTED]')
+    .replace(KV_RE, '$1[REDACTED]')
     .replace(/\b(?:oc_sk|sk|pk)[-_][A-Za-z0-9_-]{6,}/g, '[REDACTED]')
     .slice(0, 800);
 }
@@ -162,8 +171,8 @@ export function downloadDebugLogs(userNote = ''): string {
     sessionId, sessions: [...new Set(events.map((e) => e.sessionId))],
     appVersion: buildVersion(),
     userNote: redactString(userNote).slice(0, 500), // user note is data, kept verbatim-ish (redacted for stray keys)
-    contains: 'Includes your searches and chat messages. No keys or passwords. Saved only on this computer.',
-    meta: { url: location.href, title: document.title, browser: navigator.userAgent, viewport: { w: window.innerWidth, h: window.innerHeight } },
+    contains: 'Includes your searches, chat messages, marked titles and reactions, and titles shown to you. Secrets are redacted where detected. Saved only on this computer.',
+    meta: { url: redactString(location.href), title: document.title, browser: navigator.userAgent, viewport: { w: window.innerWidth, h: window.innerHeight } },
     events: getDebugEvents(),
   };
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);

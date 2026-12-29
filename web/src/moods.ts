@@ -206,6 +206,7 @@ export class MoodController {
   private toIsLight = true;
   private toCss: Theme | null = null;
   private fromCss: Theme | null = null;
+  private toCssIsTheme = false;
   private activeName: MoodName = 'daylight';
   private trans: { start: number; dur: number } | null = null;
   private raf = 0;
@@ -247,6 +248,15 @@ export class MoodController {
       root.setProperty('--ink-faint', cssA(ink, 0.72));
       root.setProperty('--glass', cssA(this.current.colors.glass, this.current.nums.glassA));
       root.setProperty('--glass-strong', cssA(this.current.colors.glass, Math.min(1, this.current.nums.glassA + 0.14)));
+      // Reset every theme-only variable so no stale title-theme values
+      // survive the return to a named mood.
+      const acc = this.current.colors.accentDeep;
+      root.setProperty('--accent', css(acc));
+      root.setProperty('--accent-text', css(acc));
+      const accLum = 0.2126 * linVal(acc[0]) + 0.7152 * linVal(acc[1]) + 0.0722 * linVal(acc[2]);
+      root.setProperty('--on-accent', accLum > 0.18 ? '#14213d' : '#ffffff');
+      root.setProperty('--chip', cssA(this.current.colors.glass, Math.min(1, this.current.nums.glassA + 0.14)));
+      root.setProperty('--chip-ink', css(ink));
     }
   }
 
@@ -272,6 +282,7 @@ export class MoodController {
     this.toIsLight = isLight;
     this.fromCss = this.toCss;
     this.toCss = css;
+    this.toCssIsTheme = css !== null;
     const denom = this.fromBgLum - this.to.bgLum;
     this.switchT = Math.abs(denom) < 1e-4 ? 0.5 : Math.max(0, Math.min(1, (this.fromBgLum - 0.183) / denom));
 
@@ -285,6 +296,10 @@ export class MoodController {
       this.current.effect = this.toEffect;
       this.current.isLight = this.toIsLight;
       this.trans = null;
+      if (this.raf) {
+        cancelAnimationFrame(this.raf);
+        this.raf = 0;
+      }
       this.applyCSS(true);
       return;
     }
@@ -293,7 +308,7 @@ export class MoodController {
   }
 
   setMood(name: MoodName): void {
-    if (!MOODS[name] || (name === this.activeName && !this.trans && !this.toCss)) return;
+    if (!MOODS[name] || (name === this.activeName && !this.trans && !this.toCssIsTheme)) return;
     this.activeName = name;
     const fx: MoodFx = {
       ...DEFAULT_FX,

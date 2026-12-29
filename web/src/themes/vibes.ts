@@ -690,5 +690,5 @@ export const VIBE_RELATIVE: Record<string, string> = {
   "winter": "survival",
   "deep-sea": "space"
 };
-export function resolveVibeDef(id: string): VibeDef | null { return VIBES[id] ?? (VIBE_RELATIVE[id] ? VIBES[VIBE_RELATIVE[id]] : null); }
-export function resolveVibeThemeId(id: string): string { return VIBES[id] ? id : (VIBE_RELATIVE[id] ?? id); }
+export function resolveVibeDef(id: string): VibeDef | null { if (Object.hasOwn(VIBES, id)) return VIBES[id]; const rel = Object.hasOwn(VIBE_RELATIVE, id) ? VIBE_RELATIVE[id] : null; return rel && Object.hasOwn(VIBES, rel) ? VIBES[rel] : null; }
+export function resolveVibeThemeId(id: string): string { return Object.hasOwn(VIBES, id) ? id : (Object.hasOwn(VIBE_RELATIVE, id) ? VIBE_RELATIVE[id] : id); }

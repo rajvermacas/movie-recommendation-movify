@@ -714,7 +714,7 @@ export function App() {
     activeMood,
     activeCategoryLabel: currentCategory ? categoryStateToken(currentCategory.filter) : null,
     activeView: nav.activeView,
-    inPerson: nav.subset.kind === 'person' || nav.subset.kind === 'category',
+    inPerson: nav.subset.kind === 'person',
     selectedPersonId: activePerson?.id ?? null,
     selectedPersonName: activePerson?.name ?? null,
     selectedItem: nav.selectedItem,

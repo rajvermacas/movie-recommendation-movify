@@ -1,6 +1,5 @@
-import { useEffect } from 'react';
 import { SkeletonShell, useDelayedFlag } from './Skeleton';
-import { clearAbout, setAboutContext, useAbout } from '../about';
+import { clearAbout, useAbout } from '../about';
 
 type Props = {
   chatOpen: boolean;
@@ -54,11 +53,10 @@ export function PromptDock({
   undoNotice = null,
 }: Props) {
   const showPersonShimmer = useDelayedFlag(personLoading, 120);
+  // About context has a single writer (useChat, from navigation state):
+  // open title, else a real person, else nothing — never a category label.
   const about = useAbout();
   const aboutLabel = !about.cleared ? (about.title ?? about.personName) : null;
-  useEffect(() => {
-    setAboutContext({ personName: isPersonView && !personLoading && statusLabel ? statusLabel : null, inPerson: isPersonView });
-  }, [isPersonView, personLoading, statusLabel]);
   return (
     <div className={`bottom-dock${chatOpen ? ' chat-docked' : ''}`}>
       {statusLabel && (

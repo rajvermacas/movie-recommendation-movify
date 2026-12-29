@@ -75,6 +75,7 @@ export function ChatPanel({
   const aboutLabel = !about.cleared ? (about.title ?? about.personName) : null;
   const hasUserMessage = useMemo(() => messages.some((m) => m.role === 'user'), [messages]);
   const [openers, setOpeners] = useState<string[]>([]);
+  const [openersKey, setOpenersKey] = useState('');
   const [openersLoading, setOpenersLoading] = useState(false);
   const openerCacheRef = useRef(new Map<string, string[]>());
   const openerAbortRef = useRef<AbortController | null>(null);
@@ -86,7 +87,11 @@ export function ChatPanel({
   useEffect(() => {
     if (!open || hasUserMessage) return;
     const cached = openerCacheRef.current.get(openerKey);
-    if (cached) { setOpeners(cached); setOpenersLoading(false); return; }
+    if (cached) { setOpeners(cached); setOpenersKey(openerKey); setOpenersLoading(false); return; }
+    // Previous context's chips disappear at once; never show them for the
+    // new title/person while its suggestions load.
+    setOpeners([]);
+    setOpenersKey(openerKey);
     setOpenersLoading(true);
     const timer = window.setTimeout(() => {
       openerAbortRef.current?.abort();
@@ -105,6 +110,7 @@ export function ChatPanel({
           const list = (res.suggestions ?? []).slice(0, 3);
           openerCacheRef.current.set(openerKey, list);
           setOpeners(list);
+          setOpenersKey(openerKey);
         })
         .catch(() => { if (!ctrl.signal.aborted) setOpeners([]); })
         .finally(() => { if (!ctrl.signal.aborted) setOpenersLoading(false); });
@@ -294,9 +300,9 @@ export function ChatPanel({
         )}
       </div>
 
-      {!hasUserMessage && (openersLoading || openers.length > 0) && (
+      {!hasUserMessage && (openersLoading || (openersKey === openerKey && openers.length > 0)) && (
         <div className="chat-suggestions chat-openers" aria-label="Suggested starters">
-          {openersLoading && openers.length === 0
+          {openersLoading && (openersKey !== openerKey || openers.length === 0)
             ? [0, 1, 2].map((i) => (
                 <span key={i} className="suggest-btn suggest-skeleton" aria-hidden="true">
                   &nbsp;

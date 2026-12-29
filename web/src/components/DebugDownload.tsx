@@ -7,7 +7,7 @@ export function DebugDownload({ compact = false }: { compact?: boolean }) {
   const [done, setDone] = useState<string | null>(null);
   return (
     <section className={`debug-download${compact ? ' compact' : ''}`} aria-label="Debug logs" style={compact ? { marginTop: 8 } : { marginTop: 16, paddingTop: 12, borderTop: '1px solid rgba(255,255,255,0.12)', opacity: 0.85 }}>
-      <p style={{ fontSize: 12, margin: '0 0 6px' }}>Debug logs help fix problems. Includes your searches and chat messages. No keys or passwords. Saved only on this computer.</p>
+      <p style={{ fontSize: 12, margin: '0 0 6px' }}>Debug logs help fix problems. Includes your searches, chat messages, marked titles and reactions, and titles shown to you. Secrets are redacted where detected. Saved only on this computer.</p>
       <label style={{ display: 'block', fontSize: 12, marginBottom: 6 }}>
         What went wrong? (optional)
         <input className="debug-input" type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. posters froze after spin" />

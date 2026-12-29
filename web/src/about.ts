@@ -8,6 +8,8 @@ export type AboutState = {
   personName: string | null;
   personId: number | null;
   cleared: boolean;
+  clearedForTitle: string | null;
+  clearedForPerson: number | null;
   tasteVersion: number;
   view: 'stage' | 'title' | 'person' | 'vault';
   activeMood: MoodName;
@@ -17,7 +19,8 @@ export type AboutState = {
 
 let state: AboutState = {
   title: null, titleType: null, titleId: null, personName: null, personId: null,
-  cleared: false, tasteVersion: 0, view: 'stage', activeMood: 'daylight', activeView: 'galaxy', inPerson: false,
+  cleared: false, clearedForTitle: null, clearedForPerson: null,
+  tasteVersion: 0, view: 'stage', activeMood: 'daylight', activeView: 'galaxy', inPerson: false,
 };
 const listeners = new Set<() => void>();
 function emit() { listeners.forEach((l) => l()); }
@@ -30,11 +33,33 @@ export function useAbout(): AboutState {
 }
 export function getAboutState(): AboutState { return state; }
 
+function titleKeyOf(s: { titleType: MediaType | null; titleId: number | null }): string | null {
+  return s.titleId != null && s.titleType ? `${s.titleType}:${s.titleId}` : null;
+}
+
+/**
+ * "Ask generally" stays in effect for the title (and underlying person) it
+ * was cleared on — including when that title closes back to the same
+ * person — until the user opens a different title or person.
+ */
+function effectiveCleared(s: AboutState): boolean {
+  const tk = titleKeyOf(s);
+  if (tk) return s.clearedForTitle === tk;
+  return s.clearedForPerson != null && s.personId === s.clearedForPerson;
+}
+
+/** Single writer (useChat): title > real person > nothing, never a category. */
 export function setAboutContext(patch: Partial<AboutState>): void {
-  const nextKey = patch.titleId != null && patch.titleType ? `${patch.titleType}:${patch.titleId}` : patch.personId != null ? `person:${patch.personId}` : patch.personName ? `person:${patch.personName}` : null;
-  const curKey = state.titleId != null && state.titleType ? `${state.titleType}:${state.titleId}` : state.personId != null ? `person:${state.personId}` : state.personName ? `person:${state.personName}` : null;
-  const cleared = nextKey && nextKey !== curKey ? false : state.cleared;
-  const next = { ...state, ...patch, cleared };
+  const next: AboutState = { ...state, ...patch };
+  // Opening a different person expires a title-clear, and vice versa.
+  if (next.personId !== state.personId && next.personId != null && next.personId !== state.clearedForPerson) {
+    next.clearedForTitle = null;
+  }
+  const nextTk = titleKeyOf(next);
+  if (nextTk && nextTk !== titleKeyOf(state) && nextTk !== state.clearedForTitle) {
+    next.clearedForPerson = null;
+  }
+  next.cleared = effectiveCleared(next);
   // Avoid churn when nothing substantive changed.
   if (JSON.stringify(next) === JSON.stringify(state)) return;
   state = next;
@@ -42,8 +67,14 @@ export function setAboutContext(patch: Partial<AboutState>): void {
 }
 
 export function clearAbout(): void {
-  if (state.cleared) return;
-  state = { ...state, cleared: true };
+  const next: AboutState = {
+    ...state,
+    clearedForTitle: titleKeyOf(state),
+    clearedForPerson: state.personId,
+    cleared: true,
+  };
+  if (JSON.stringify(next) === JSON.stringify(state)) return;
+  state = next;
   emit();
 }
 export function bumpTasteVersion(): void {
