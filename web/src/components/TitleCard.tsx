@@ -11,6 +11,7 @@ import { formatVibeLabel, resolveGenreId } from '../categories';
 import { getVibeLabel } from '../vibeCache';
 import { initialsFor, scoreAria, scoreCaption, scoreMax } from '../format';
 import { ReactionButtons } from './ReactionButtons';
+import { ReasonDisplay, ReasonEditor, type SaveReasonFn } from './ReasonEditor';
 import {
   AboutSkeleton,
   CastSkeleton,
@@ -48,6 +49,8 @@ type Props = {
   reaction: TitleReactionState;
   savingReaction: boolean;
   reactionError: string | null;
+  userReason?: string | null;
+  onSaveReason?: SaveReasonFn;
   scrollRef: React.RefObject<HTMLDivElement | null>;
   onClose: () => void;
   onRetry: () => void;
@@ -138,6 +141,8 @@ export function TitleCard({
   reaction,
   savingReaction,
   reactionError,
+  userReason = null,
+  onSaveReason,
   scrollRef,
   onClose,
   onRetry,
@@ -230,6 +235,30 @@ export function TitleCard({
 
   const reason = stageItem?.reason;
   const watchedOnly = reaction.watched && !reaction.loved && !reaction.notForMe;
+  // Optional "why not for me" field: opens when Not for me turns on, shows
+  // the saved reason with Edit otherwise, and stays quiet after a skip.
+  const reasonKey = stageItem?.key ?? '';
+  const [reasonUi, setReasonUi] = useState<{ key: string; mode: 'closed' | 'editor' | 'saved' }>({
+    key: '',
+    mode: 'closed',
+  });
+  if (reasonUi.key !== reasonKey) {
+    setReasonUi({ key: reasonKey, mode: 'closed' });
+  }
+  const [dismissedReasons, setDismissedReasons] = useState<string[]>([]);
+  const reasonMode = reasonUi.key === reasonKey ? reasonUi.mode : 'closed';
+
+  const handleToggleOpinion = (kind: OpinionKind) => {
+    onToggleOpinion(kind);
+    if (!stageItem) return;
+    if (kind === 'not_for_me' && !reaction.notForMe) {
+      setDismissedReasons((prev) => prev.filter((k) => k !== reasonKey));
+      setReasonUi({ key: reasonKey, mode: 'editor' });
+    } else if (kind !== 'not_for_me' || reaction.notForMe) {
+      setReasonUi({ key: reasonKey, mode: 'closed' });
+    }
+  };
+
 
   const statusText = anyLoading
     ? `Loading details for ${title || 'this title'}`
@@ -570,11 +599,42 @@ export function TitleCard({
         )}
       </div>
 
+      {stageItem && reaction.notForMe && onSaveReason && reasonMode === 'editor' && (
+        <ReasonEditor
+          key={stageItem.key}
+          target={{ type: stageItem.type, id: stageItem.id, title: stageItem.title }}
+          initialReason={userReason}
+          onSave={onSaveReason}
+          onDone={(saved) => {
+            setReasonUi({ key: reasonKey, mode: saved ? 'saved' : 'closed' });
+          }}
+          onCancel={() => {
+            if (!userReason) {
+              setDismissedReasons((prev) =>
+                prev.includes(reasonKey) ? prev : [...prev, reasonKey],
+              );
+            }
+            setReasonUi({ key: reasonKey, mode: 'closed' });
+          }}
+        />
+      )}
+      {stageItem &&
+        reaction.notForMe &&
+        userReason &&
+        reasonMode !== 'editor' &&
+        !dismissedReasons.includes(reasonKey) && (
+          <ReasonDisplay
+            reason={userReason}
+            thanks={reasonMode === 'saved'}
+            onEdit={() => setReasonUi({ key: reasonKey, mode: 'editor' })}
+          />
+        )}
+
       <ReactionButtons
         state={reaction}
         disabled={savingReaction || !stageItem}
         titleLabel={title}
-        onToggle={onToggleOpinion}
+        onToggle={handleToggleOpinion}
       />
     </aside>
   );

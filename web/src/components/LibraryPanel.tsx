@@ -10,6 +10,8 @@ import { titleKey } from '../types';
 import { plainMemory, plainMemorySentence } from '../format';
 import { toW342PosterUrl } from '../posterArt';
 import { ReactionButtons } from './ReactionButtons';
+import { ReasonDisplay, ReasonEditor, type SaveReasonFn } from './ReasonEditor';
+import { reasonForTitle } from '../hooks/useReactions';
 import { DebugDownload } from './DebugDownload';
 import { MediaRowSkeleton, SkeletonShell, TasteRowSkeleton, useDelayedFlag } from './Skeleton';
 
@@ -40,6 +42,7 @@ type Props = {
   onUndo: () => void;
   onDeleteTasteOne: (id: string) => void;
   onForgetAllTaste: () => void;
+  onSaveReason: SaveReasonFn;
 };
 
 function LibThumb({ url, title }: { url: string | null; title: string }) {
@@ -81,29 +84,37 @@ export function LibraryPanel({
   onUndo,
   onDeleteTasteOne,
   onForgetAllTaste,
+  onSaveReason,
 }: Props) {
   const [filter, setFilter] = useState('');
   const [armed, setArmed] = useState(false);
+  const [editingReasonKey, setEditingReasonKey] = useState<string | null>(null);
   const showLibShimmer = useDelayedFlag(loading && items.length === 0, 120);
   const showTasteShimmer = useDelayedFlag(tasteLoading && tasteEntries.length === 0, 120);
   const hoverTimerRef = useRef<number | null>(null);
 
   // Reset confirmation state whenever the panel closes — even via Escape (rweb.md #3)
   useEffect(() => {
-    if (!open) setArmed(false);
+    if (!open) {
+      setArmed(false);
+      setEditingReasonKey(null);
+    }
   }, [open]);
 
   const enriched = useMemo(() => {
     return items.map((it) => {
       if (it.type && it.id !== null) {
-        const live = reactions[titleKey(it.type, it.id)];
+        const key = titleKey(it.type, it.id);
+        const live = reactions[key];
+        const reason = it.reason ?? reasonForTitle(tasteEntries, key);
         if (live) {
-          return { ...it, loved: live.loved, notForMe: live.notForMe, watched: live.watched };
+          return { ...it, loved: live.loved, notForMe: live.notForMe, watched: live.watched, reason: live.notForMe ? reason : null };
         }
+        return { ...it, reason };
       }
       return it;
     });
-  }, [items, reactions]);
+  }, [items, reactions, tasteEntries]);
 
   const lovedItems = useMemo(() => enriched.filter((it) => it.loved), [enriched]);
   const notForMeItems = useMemo(() => enriched.filter((it) => it.notForMe), [enriched]);
@@ -303,6 +314,34 @@ export function LibraryPanel({
                           ×
                         </button>
                       </div>
+                      {hasTmdb && item.notForMe && (
+                        <div className="reason-row">
+                          {editingReasonKey === key ? (
+                            <ReasonEditor
+                              target={{ type: item.type!, id: item.id!, title: item.title }}
+                              initialReason={item.reason ?? null}
+                              autoFocus
+                              onSave={onSaveReason}
+                              onDone={() => setEditingReasonKey(null)}
+                              onCancel={() => setEditingReasonKey(null)}
+                            />
+                          ) : item.reason ? (
+                            <ReasonDisplay
+                              reason={item.reason}
+                              onEdit={() => setEditingReasonKey(key)}
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              className="reset-btn reason-edit"
+                              aria-label={`Add a reason for ${item.title}`}
+                              onClick={() => setEditingReasonKey(key)}
+                            >
+                              Add reason
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })

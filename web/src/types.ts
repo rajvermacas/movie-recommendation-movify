@@ -134,6 +134,12 @@ export type TasteEntry = {
   source: TasteSource;
   quote: string;
   createdAt: number;
+  reason?: string | null;
+};
+
+export type ReasonMutationResponse = {
+  entry: TasteEntry;
+  reason: string | null;
 };
 
 export type MemoryChange = {
@@ -177,6 +183,7 @@ export type LibraryItem = {
   watched: boolean;
   updatedAt: number;
   entryIds: string[];
+  reason?: string | null;
 };
 
 export type LibraryTab = 'loved' | 'not_for_me' | 'watched' | 'taste';
@@ -249,6 +256,7 @@ export type ReactionUndoItem = {
   prevSeenOnly: boolean;
   newState: TitleReactionState;
   createdEntryId: string | null;
+  prevReason?: string | null;
 };
 
 export type ChatMessage = {

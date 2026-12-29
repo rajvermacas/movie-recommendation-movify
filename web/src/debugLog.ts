@@ -114,6 +114,8 @@ export function installDebugLog(): void {
   document.addEventListener('input', (e) => {
     const t = e.target as HTMLInputElement | null;
     if (!t || (t.tagName !== 'INPUT' && t.tagName !== 'TEXTAREA')) return;
+    // Private inputs (e.g. the not-for-me reason) are never text-logged.
+    if (t.hasAttribute('data-private-input')) return;
     if (lastInputTimer !== null) window.clearTimeout(lastInputTimer);
     lastInputTimer = window.setTimeout(() => logDebug('ui.input', { placeholder: t.placeholder || t.getAttribute('aria-label') || '', text: shortText(t.value, 200), length: t.value.length }), 400);
   }, true);

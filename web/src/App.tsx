@@ -34,7 +34,7 @@ import {
   scheduleBackgroundVibes,
   subscribeVibes,
 } from './vibeCache';
-import { useReactions, EMPTY_REACTION } from './hooks/useReactions';
+import { useReactions, EMPTY_REACTION, reasonForTitle } from './hooks/useReactions';
 import { useNavigation } from './hooks/useNavigation';
 import { useChat } from './hooks/useChat';
 import { StageCanvas, type StageSceneApi } from './components/StageCanvas';
@@ -1205,6 +1205,8 @@ export function App() {
         reaction={nav.selectedItem ? (rx.reactions[nav.selectedItem.key] ?? EMPTY_REACTION) : EMPTY_REACTION}
         savingReaction={Boolean(nav.selectedItem && rx.savingKeys[nav.selectedItem.key])}
         reactionError={rx.reactionError}
+        userReason={nav.selectedItem ? reasonForTitle(rx.tasteEntries, nav.selectedItem.key) : null}
+        onSaveReason={(target, reasonText) => rx.saveReason(target, reasonText)}
         scrollRef={nav.detailScrollRef}
         onClose={nav.closeDetail}
         onRetry={() => {
@@ -1258,6 +1260,7 @@ export function App() {
         onUndo={() => void rx.undoLastReaction()}
         onDeleteTasteOne={(id) => void rx.deleteTasteOne(id)}
         onForgetAllTaste={() => void rx.forgetAllTaste()}
+        onSaveReason={(target, reasonText) => rx.saveReason(target, reasonText)}
       />
 
       <SearchPanel

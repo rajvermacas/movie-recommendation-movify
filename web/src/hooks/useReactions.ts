@@ -16,7 +16,9 @@ import {
   fetchLibrary,
   fetchTaste,
   postReaction,
+  putReactionReason,
 } from '../api';
+import { logDebug } from '../debugLog';
 
 export const EMPTY_REACTION: TitleReactionState = {
   loved: false,
@@ -57,6 +59,15 @@ export function buildReactionsFromEntries(
   }
 
   return map;
+}
+
+/** Newest not_for_me reason for a title ref, or null. */
+export function reasonForTitle(entries: readonly TasteEntry[], ref: string): string | null {
+  let best: TasteEntry | null = null;
+  for (const e of entries) {
+    if (e.titleRef === ref && e.kind === 'not_for_me' && (!best || e.createdAt >= best.createdAt)) best = e;
+  }
+  return best?.reason ?? null;
 }
 
 export function isSeenOnlyRef(entries: readonly TasteEntry[], ref: string): boolean {
@@ -164,6 +175,7 @@ export function useReactions(onTasteMutated: (reactionKey?: string | null) => vo
 
       const prevState = reactions[key] ?? EMPTY_REACTION;
       const prevSeenOnly = isSeenOnlyRef(tasteEntries, key);
+      const prevReason = reasonForTitle(tasteEntries, key);
       const turningOff = (kind === 'loved' && prevState.loved) || (kind === 'not_for_me' && prevState.notForMe);
 
       setSavingKeys((prev) => ({ ...prev, [key]: true }));
@@ -171,6 +183,7 @@ export function useReactions(onTasteMutated: (reactionKey?: string | null) => vo
       try {
         let newState: TitleReactionState;
         let createdEntryId: string | null = null;
+        let resultReason: string | null = null;
         if (turningOff) {
           newState = await deleteReaction({ type: target.type, id: target.id });
           setTasteEntries((prev) => prev.filter((e) => e.titleRef !== key));
@@ -183,6 +196,7 @@ export function useReactions(onTasteMutated: (reactionKey?: string | null) => vo
           });
           newState = { loved: res.loved, notForMe: res.notForMe, watched: res.watched };
           createdEntryId = res.entry?.id ?? null;
+          resultReason = res.entry?.reason ?? null;
           setTasteEntries((prev) => {
             const replaced = new Set(res.replacedIds ?? []);
             const filtered = prev.filter((e) => !replaced.has(e.id));
@@ -200,6 +214,7 @@ export function useReactions(onTasteMutated: (reactionKey?: string | null) => vo
                     loved: newState.loved,
                     notForMe: newState.notForMe,
                     watched: newState.watched,
+                    reason: newState.notForMe ? resultReason : null,
                     updatedAt: Date.now(),
                   }
                 : it,
@@ -221,6 +236,7 @@ export function useReactions(onTasteMutated: (reactionKey?: string | null) => vo
             prevSeenOnly,
             newState,
             createdEntryId,
+            prevReason,
           },
         ]);
         onTasteMutated(key);
@@ -267,6 +283,7 @@ export function useReactions(onTasteMutated: (reactionKey?: string | null) => vo
             prevSeenOnly,
             newState,
             createdEntryId: null,
+            prevReason: reasonForTitle(tasteEntries, key),
           },
         ]);
         onTasteMutated(key);
@@ -340,6 +357,15 @@ export function useReactions(onTasteMutated: (reactionKey?: string | null) => vo
           reaction: 'seen',
         });
         restored = { loved: res.loved, notForMe: res.notForMe, watched: res.watched };
+      }
+      // Restore the not-for-me reason the undone change had removed (best
+      // effort; the reaction itself is already restored above).
+      if (restored.notForMe && last.prevReason) {
+        try {
+          await putReactionReason({ type: last.type, id: last.id, reason: last.prevReason });
+        } catch {
+          // Reason restore is decorative; keep the restored reaction.
+        }
       }
       setReactions((prev) => ({ ...prev, [last.key]: restored }));
       await loadTasteList();
@@ -424,6 +450,37 @@ export function useReactions(onTasteMutated: (reactionKey?: string | null) => vo
     }
   }, [onTasteMutated]);
 
+  /**
+   * Save (or clear, with '') the optional reason on a not_for_me title.
+   * Never logs the text — only that it was saved and its length.
+   */
+  const saveReason = useCallback(
+    async (
+      target: { type: MediaType; id: number; title: string },
+      reasonRaw: string,
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const key = titleKey(target.type, target.id);
+      const reason = reasonRaw.trim().slice(0, 240);
+      try {
+        const res = await putReactionReason({ type: target.type, id: target.id, reason });
+        setTasteEntries((prev) => prev.map((e) => (e.id === res.entry.id ? res.entry : e)));
+        setLibraryItems((prev) =>
+          prev.map((it) =>
+            it.type === target.type && it.id === target.id ? { ...it, reason: res.reason } : it,
+          ),
+        );
+        logDebug('reaction.reason.saved', { key, length: res.reason?.length ?? 0 });
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Could not save your reason.',
+        };
+      }
+    },
+    [],
+  );
+
   return {
     tasteEntries,
     reactions,
@@ -441,6 +498,7 @@ export function useReactions(onTasteMutated: (reactionKey?: string | null) => vo
     loadTasteList,
     loadLibrary,
     toggleOpinion,
+    saveReason,
     clearTitleReactions,
     removeUnlinkedLibraryItem,
     undoLastReaction,

@@ -203,6 +203,18 @@ export async function postReaction(payload: {
   });
 }
 
+export async function putReactionReason(payload: {
+  type: MediaType;
+  id: number;
+  reason: string;
+}): Promise<import('./types').ReasonMutationResponse> {
+  return readJson<import('./types').ReasonMutationResponse>('/api/reactions/reason', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function deleteReaction(payload: {
   type: MediaType;
   id: number;
