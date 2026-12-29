@@ -37,8 +37,7 @@
 }
 
 .chat-head button,
-.chat-stop,
-.steps-toggle {
+.chat-stop {
   appearance: none;
   border: 1px solid color-mix(in srgb, var(--blue) 40%, transparent);
   background: var(--glass-strong);
@@ -53,8 +52,7 @@
 }
 
 .chat-head button:hover,
-.chat-stop:hover,
-.steps-toggle:hover {
+.chat-stop:hover {
   border-color: var(--blue);
 }
 
@@ -129,10 +127,6 @@
   margin: 2px 0 6px;
   font-size: 11.5px;
   color: var(--ink-muted);
-}
-
-.chat-steps .steps-toggle {
-  margin-bottom: 5px;
 }
 
 .chat-working .chat-steps {

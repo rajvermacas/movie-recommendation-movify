@@ -25,10 +25,10 @@ type Props = {
   onRetry: (text: string) => void;
 };
 
-/** One line by default: the current step while working, a count afterwards. Click for the full list. */
-function StepsBlock({ steps, working = false }: { steps: string[]; working?: boolean }) {
+/** Only while working: one line with the current step. Click for the full list. */
+function StepsBlock({ steps }: { steps: string[] }) {
   const [expanded, setExpanded] = useState(false);
-  if (steps.length === 0) return working ? <span className="steps-line">Thinking…</span> : null;
+  if (steps.length === 0) return <span className="steps-line">Thinking…</span>;
 
   const groups: { label: string; count: number }[] = [];
   for (const label of steps) {
@@ -41,12 +41,12 @@ function StepsBlock({ steps, working = false }: { steps: string[]; working?: boo
     <div className="chat-steps">
       <button
         type="button"
-        className={working ? 'steps-line' : 'steps-toggle'}
+        className="steps-line"
         aria-expanded={expanded}
         title={expanded ? 'Hide steps' : 'Show steps'}
         onClick={() => setExpanded((v) => !v)}
       >
-        {working ? `${steps[steps.length - 1]}…` : `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`}
+        {`${steps[steps.length - 1]}…`}
       </button>
       {expanded && (
         <ul>
@@ -201,7 +201,7 @@ export function ChatPanel({
               {msg.role === 'assistant' && msg.working && (
                 <>
                   <div className="chat-working">
-                    <StepsBlock steps={msg.steps} working />
+                    <StepsBlock steps={msg.steps} />
                     <button type="button" className="chat-stop" onClick={onStop}>
                       Stop
                     </button>
@@ -211,7 +211,6 @@ export function ChatPanel({
 
               {msg.role === 'assistant' && !msg.working && (
                 <>
-                  <StepsBlock steps={msg.steps} />
                   {msg.text && <p>{renderInlineMarkdown(msg.text)}</p>}
                   {msg.error && (
                     <div className="chat-error" role="alert">
