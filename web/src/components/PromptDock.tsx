@@ -1,0 +1,112 @@
+type Props = {
+  chatOpen: boolean;
+  draft: string;
+  busy: boolean;
+  statusPrefix: string | null;
+  statusLabel: string | null;
+  isPersonView: boolean;
+  hasChatMessages: boolean;
+  fallbackMode: boolean;
+  onDraftChange: (value: string) => void;
+  onSubmit: (text: string) => void;
+  onOpenChat: () => void;
+  onReset: () => void;
+  onBack: () => void;
+};
+
+export function PromptDock({
+  chatOpen,
+  draft,
+  busy,
+  statusPrefix,
+  statusLabel,
+  isPersonView,
+  hasChatMessages,
+  fallbackMode,
+  onDraftChange,
+  onSubmit,
+  onOpenChat,
+  onReset,
+  onBack,
+}: Props) {
+  return (
+    <div className={`bottom-dock${chatOpen ? ' chat-docked' : ''}`}>
+      {statusLabel && (
+        <div
+          className={`status show${isPersonView ? ' person-view' : ''}`}
+          role="status"
+          aria-live="polite"
+        >
+          <span className="status-text">
+            {statusPrefix && <span>{statusPrefix}</span>}
+            <strong>{statusLabel}</strong>
+          </span>
+          {isPersonView ? (
+            <button className="reset-btn" type="button" onClick={onBack}>
+              Back
+            </button>
+          ) : (
+            <button className="reset-btn" type="button" onClick={onReset}>
+              Reset
+            </button>
+          )}
+        </div>
+      )}
+
+      {!chatOpen && (
+        <form
+          className="prompt-pill"
+          autoComplete="off"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const trimmed = draft.trim();
+            if (!trimmed || busy) return;
+            onDraftChange('');
+            onSubmit(trimmed);
+          }}
+        >
+          <label htmlFor="query" className="sr-only">
+            Describe what you feel like watching
+          </label>
+          <input
+            id="query"
+            name="query"
+            type="text"
+            value={draft}
+            onChange={(e) => onDraftChange(e.target.value)}
+            onFocus={() => {
+              if (hasChatMessages) onOpenChat();
+            }}
+            placeholder="Something like Dark, but less confusing"
+            maxLength={4000}
+            spellCheck={false}
+          />
+          <button
+            className="send-btn"
+            type="submit"
+            aria-label="Find picks"
+            disabled={busy || !draft.trim()}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M5 12h13M13 6l6 6-6 6" />
+            </svg>
+          </button>
+        </form>
+      )}
+
+      <div className="hint">
+        {fallbackMode
+          ? 'Flat view · select any title'
+          : 'Swipe to spin, pinch to zoom, click a poster'}
+      </div>
+    </div>
+  );
+}

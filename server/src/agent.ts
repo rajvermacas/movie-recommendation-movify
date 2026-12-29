@@ -258,8 +258,9 @@ function foldTitleName(text: string): string {
  * `movie:<id>` / `tv:<id>` is ever stored. A given ref must verify as that
  * exact title; a missing/malformed/unverified ref for loved/seen/not_for_me
  * is resolved through TMDB search and stored only when the match is
- * unambiguous (exact normalised name, or a single year match). Otherwise the
- * entry is stored by name with no ref. Never stores a malformed ref.
+ * unambiguous (exact normalised name; among several, a clear popular
+ * favourite by votes, or a single year match). Otherwise the entry is stored
+ * by name with no ref. Never stores a malformed ref.
  */
 async function resolveRememberTitleRef(
   deps: AgentDeps,
@@ -292,9 +293,17 @@ async function resolveRememberTitleRef(
   }
   const exact = results.filter((r) => foldTitleName(r.title) === foldTitleName(nameOnly));
   if (exact.length === 1) return `${exact[0]!.type}:${exact[0]!.id}`;
-  if (exact.length > 1 && year) {
-    const byYear = exact.filter((r) => r.year === year);
-    if (byYear.length === 1) return `${byYear[0]!.type}:${byYear[0]!.id}`;
+  if (exact.length > 1) {
+    // A clear popular favourite wins: at least 10x the votes of the next
+    // exact match and at least 500 votes (e.g. Parasite 2019).
+    const byVotes = [...exact].sort((a, b) => b.votes - a.votes);
+    const top = byVotes[0]!;
+    const next = byVotes[1]!;
+    if (top.votes >= 500 && top.votes >= 10 * next.votes) return `${top.type}:${top.id}`;
+    if (year) {
+      const byYear = exact.filter((r) => r.year === year);
+      if (byYear.length === 1) return `${byYear[0]!.type}:${byYear[0]!.id}`;
+    }
   }
   return undefined;
 }
@@ -310,6 +319,10 @@ function buildSystemPrompt(tasteDataBlock: string, state?: UIState): string {
     '- Never mention internal searches, tool calls, retries, errors or failures in the final answer.',
     '- Keep the final answer to at most about 60 words.',
     '- Reply in plain text, using only **bold** for titles (no other Markdown, headings, lists or links).',
+    '- NEVER reveal spoilers: never mention twists, endings, deaths, culprits, hidden identities, betrayals or later-season events, not even as hints (never say "wait for the twist", "nothing is what it seems", or "the ending will shock you").',
+    '- Describe only the opening setup, tone, themes and why a title fits. For series, assume the user has seen nothing.',
+    '- If the user asks for an ending or an explanation of twists, politely decline and offer a spoiler-free angle instead.',
+    '- The spoiler rules apply to per-title reasons, follow-up suggestions, and any facts taken from web results or TMDB overviews.',
     '- Short, friendly replies. Give a crisp, specific reason for each pick.',
     '- "Underrated" means well rated (e.g. >= 7.2) with relatively few votes (e.g. <= 25000).',
     '- Current request always beats saved taste preferences.',
@@ -349,6 +362,11 @@ function sanitizeErrorMessage(err: unknown, secrets: readonly string[]): string 
     if (secret.length >= 6) msg = msg.split(secret).join('[REDACTED]');
   }
   return msg.slice(0, 300);
+}
+
+/** Titles as sent to the browser: raw TMDB overviews can spoil, so blank them. */
+function publicTitles(titles: readonly ShownTitle[]): ShownTitle[] {
+  return titles.map((t) => ({ ...t, overview: '' }));
 }
 
 function deriveSuggestions(titles: readonly ShownTitle[]): string[] {
@@ -727,7 +745,7 @@ export async function runAgent(
           await input.emit({
             type: 'action',
             name: 'show_titles',
-            args: { titles: verified },
+            args: { titles: publicTitles(verified) },
           });
         }
 
@@ -915,7 +933,7 @@ export async function runAgent(
     await input.emit({
       type: 'message',
       text: trimmed,
-      titles: shownTitles,
+      titles: publicTitles(shownTitles),
       suggestions: deriveSuggestions(shownTitles),
     });
     await input.emit({ type: 'done' });

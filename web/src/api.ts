@@ -1,0 +1,179 @@
+import type {
+  AgentEvent,
+  HealthResponse,
+  HomeResponse,
+  MediaType,
+  MemoryChange,
+  PersonDetails,
+  ReactionKind,
+  TasteEntry,
+  TitleDetailsResponse,
+  UIState,
+} from './types';
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+async function readJson<T>(url: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, init);
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err;
+    throw new ApiError('Cannot reach the Movify server. Start it on port 8788 and try again.', 0);
+  }
+
+  let data: unknown = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+
+  if (!res.ok) {
+    const msg =
+      data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
+        ? data.error
+        : `Request failed (${res.status}).`;
+    throw new ApiError(msg, res.status);
+  }
+  return data as T;
+}
+
+export async function fetchHealth(signal?: AbortSignal): Promise<HealthResponse> {
+  return readJson<HealthResponse>('/api/health', { signal });
+}
+
+export async function fetchHome(signal?: AbortSignal): Promise<HomeResponse> {
+  return readJson<HomeResponse>('/api/home', { signal });
+}
+
+export async function fetchTitleDetails(
+  type: MediaType,
+  id: number,
+  signal?: AbortSignal,
+): Promise<TitleDetailsResponse> {
+  return readJson<TitleDetailsResponse>(`/api/title/${encodeURIComponent(type)}/${id}`, { signal });
+}
+
+export async function fetchPerson(id: number, signal?: AbortSignal): Promise<PersonDetails> {
+  return readJson<PersonDetails>(`/api/person/${id}`, { signal });
+}
+
+export async function fetchTaste(signal?: AbortSignal): Promise<{ entries: TasteEntry[] }> {
+  return readJson<{ entries: TasteEntry[] }>('/api/taste', { signal });
+}
+
+export async function deleteTasteEntry(id: string): Promise<MemoryChange> {
+  return readJson<MemoryChange>(`/api/taste/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function clearAllTaste(): Promise<MemoryChange> {
+  return readJson<MemoryChange>('/api/taste', { method: 'DELETE' });
+}
+
+export async function postReaction(payload: {
+  type: MediaType;
+  id: number;
+  title: string;
+  reaction: ReactionKind;
+}): Promise<MemoryChange> {
+  return readJson<MemoryChange>('/api/reactions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export type StreamChatParams = {
+  conversationId: string;
+  message: string;
+  state: UIState;
+  signal: AbortSignal;
+  onEvent: (event: AgentEvent) => void;
+};
+
+export async function streamChat(params: StreamChatParams): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        conversationId: params.conversationId,
+        message: params.message,
+        state: params.state,
+      }),
+      signal: params.signal,
+    });
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err;
+    throw new ApiError('Cannot reach the Movify server. Start it on port 8788 and try again.', 0);
+  }
+
+  if (!res.ok) {
+    let message = `Chat request failed (${res.status}).`;
+    try {
+      const json = (await res.json()) as { error?: string };
+      if (typeof json.error === 'string') message = json.error;
+    } catch {
+      // ignore non-json error body
+    }
+    throw new ApiError(message, res.status);
+  }
+
+  if (!res.body) {
+    throw new ApiError('The server returned an empty stream.', 502);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  const dispatchBlock = (block: string) => {
+    const lines = block.split(/\r?\n/);
+    const dataLines: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+    if (dataLines.length === 0) return;
+    const raw = dataLines.join('\n').trim();
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw) as AgentEvent;
+      if (parsed && typeof parsed === 'object' && 'type' in parsed) {
+        params.onEvent(parsed);
+      }
+    } catch {
+      // ignore malformed SSE chunk
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let sepIndex = buffer.indexOf('\n\n');
+      while (sepIndex !== -1) {
+        const block = buffer.slice(0, sepIndex);
+        buffer = buffer.slice(sepIndex + 2);
+        dispatchBlock(block);
+        sepIndex = buffer.indexOf('\n\n');
+      }
+    }
+    if (buffer.trim()) {
+      dispatchBlock(buffer);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}

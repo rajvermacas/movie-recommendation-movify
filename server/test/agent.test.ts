@@ -614,6 +614,14 @@ describe('agent', () => {
       assert.match(seenPrompt, /Never mention internal searches/);
       assert.match(seenPrompt, /60 words/);
       assert.match(seenPrompt, /\*\*bold\*\*/);
+      // Spoiler rules.
+      assert.match(seenPrompt, /NEVER reveal spoilers/);
+      assert.match(seenPrompt, /wait for the twist/);
+      assert.match(seenPrompt, /nothing is what it seems/);
+      assert.match(seenPrompt, /the ending will shock you/);
+      assert.match(seenPrompt, /assume the user has seen nothing/);
+      assert.match(seenPrompt, /politely decline and offer a spoiler-free angle/);
+      assert.match(seenPrompt, /TMDB overviews/);
     } finally {
       db.close();
     }
@@ -777,7 +785,7 @@ describe('agent', () => {
   });
 
   it('remember_taste resolves missing/malformed refs via search and verifies given refs', async () => {
-    const searchResult = (id: number, year: string) => ({
+    const searchResult = (id: number, year: string, votes = 18000) => ({
       id,
       media_type: 'movie',
       title: 'Parasite',
@@ -785,7 +793,7 @@ describe('agent', () => {
       overview: 'A family schemes.',
       poster_path: '/parasite.jpg',
       vote_average: 8.5,
-      vote_count: 18000,
+      vote_count: votes,
       original_language: 'ko',
       genre_ids: [53, 18],
     });
@@ -865,9 +873,9 @@ describe('agent', () => {
     });
     assert.equal(wrongRef[0]?.titleRef, 'movie:496243');
 
-    // Ambiguous exact-name search (two Parasites, no year) -> name only, no ref.
+    // Ambiguous exact-name search (two comparable Parasites, no year) -> no ref.
     const ambiguous = await runRemember(
-      makeSearchFetch([searchResult(496243, '2019'), searchResult(555, '2023')]),
+      makeSearchFetch([searchResult(496243, '2019', 18000), searchResult(555, '2023', 9000)]),
       {
         kind: 'loved',
         value: 'Parasite',
@@ -877,6 +885,30 @@ describe('agent', () => {
     );
     assert.equal(ambiguous.length, 1);
     assert.equal(ambiguous[0]?.titleRef, undefined);
+
+    // Several exact matches but one clear favourite (>=10x votes, >=500) wins.
+    const dominant = await runRemember(
+      makeSearchFetch([searchResult(555, '2023', 1000), searchResult(496243, '2019', 20000)]),
+      {
+        kind: 'loved',
+        value: 'Parasite',
+        strength: 'always',
+        quote: 'loved Parasite',
+      },
+    );
+    assert.equal(dominant[0]?.titleRef, 'movie:496243');
+
+    // No dominant favourite, but a year in the value picks the year match.
+    const byYear = await runRemember(
+      makeSearchFetch([searchResult(496243, '2019', 20000), searchResult(555, '2023', 15000)]),
+      {
+        kind: 'loved',
+        value: 'Parasite (2023)',
+        strength: 'always',
+        quote: 'loved Parasite',
+      },
+    );
+    assert.equal(byYear[0]?.titleRef, 'movie:555');
   });
 
   it('empty final step never shows earlier narration; neutral sentence when titles were shown/opened', async () => {
@@ -931,6 +963,12 @@ describe('agent', () => {
     const shownMsg = shown.events.find((e) => e.type === 'message');
     assert.ok(shownMsg && shownMsg.type === 'message');
     assert.equal(shownMsg.text.includes('strongest'), false);
+    // Raw TMDB overviews never reach the browser in chat events.
+    assert.ok(shownMsg.titles.every((t) => t.overview === ''), 'message titles blanked');
+    const action = shown.events.find((e) => e.type === 'action' && e.name === 'show_titles');
+    assert.ok(action && action.type === 'action' && action.name === 'show_titles');
+    const actionTitles = action.args.titles as Array<{ overview: string }>;
+    assert.ok(actionTitles.every((t) => t.overview === ''), 'show_titles action titles blanked');
 
     // Title opened -> neutral opened sentence.
     const opened = await runCase(

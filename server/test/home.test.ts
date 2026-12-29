@@ -173,6 +173,10 @@ describe('/api/home', () => {
       assert.ok(body.vault.length > 0 && body.vault.length <= 14);
       assert.equal(body.personalised, false);
       assert.ok(body.galaxy.every((t) => t.posterUrl !== null && t.ignored === null));
+      assert.ok(
+        [...body.galaxy, ...body.vault].every((t) => t.overview === ''),
+        'raw TMDB overviews are blanked in /api/home',
+      );
       assert.ok(body.vault.every((t) => t.posterUrl !== null && t.ignored !== null && t.ignored >= 50 && t.ignored <= 99));
 
       const galaxyFloor = (lang: string | null) => (lang === 'en' ? 1500 : lang === 'hi' ? 150 : 500);
@@ -281,8 +285,15 @@ describe('/api/title ratings + mood', () => {
       });
       const res = await app.request('http://127.0.0.1:8788/api/title/movie/27205');
       assert.equal(res.status, 200);
-      const body = (await res.json()) as { mood: string; ratings: { provider: string; scores: unknown[] } | null };
+      const body = (await res.json()) as {
+        mood: string;
+        overview: string;
+        synopsis: string | null;
+        ratings: { provider: string; scores: unknown[] } | null;
+      };
       assert.equal(body.mood, 'wild');
+      assert.equal(body.overview, '', 'raw TMDB overview is blanked in /api/title');
+      assert.equal(body.synopsis, null, 'no cached synopsis yet');
       assert.equal(body.ratings?.provider, 'mdblist');
       assert.equal(body.ratings?.scores.length, 1);
     } finally {

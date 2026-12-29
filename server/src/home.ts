@@ -809,6 +809,8 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
       }
       picked.push({
         ...card,
+        // Raw TMDB overviews can spoil and must never reach the browser.
+        overview: '',
         mood,
         ignored: section === 'vault' ? ignoredForVotes(card.votes, entry.bucket.language) : null,
       });

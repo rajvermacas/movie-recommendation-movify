@@ -1,0 +1,60 @@
+import type { ReactionKind, StageTitle } from '../types';
+import { itemPosterColors, toW342PosterUrl } from '../posterArt';
+
+type Props = {
+  titles: StageTitle[];
+  isVault: boolean;
+  reactions: Record<string, ReactionKind>;
+  onSelectTitle: (item: StageTitle) => void;
+};
+
+export function FallbackGrid({ titles, isVault, reactions, onSelectTitle }: Props) {
+  return (
+    <div id="fallback" className="show">
+      <div className="fallback-head">
+        Flat view — 3D could not start. Pick a title below.
+      </div>
+      <div className="fallback-grid">
+        {titles.map((item, idx) => {
+          const p = itemPosterColors(idx);
+          const reaction = reactions[item.key];
+          const poster = toW342PosterUrl(item.posterUrl);
+          return (
+            <button
+              key={item.key}
+              type="button"
+              className={`flat-card${reaction === 'seen' ? ' dim' : ''}${reaction === 'not_for_me' ? ' gone' : ''}`}
+              style={{
+                background: `radial-gradient(circle at 70% 24%, ${p.c2} 0%, transparent 50%), linear-gradient(160deg, ${p.mid}, ${p.deep} 82%)`,
+              }}
+              aria-label={`Open details for ${item.title}${item.year ? `, ${item.year}` : ''}`}
+              onClick={() => onSelectTitle(item)}
+            >
+              {poster && (
+                <img
+                  src={poster}
+                  alt=""
+                  className="flat-card-img"
+                  loading="lazy"
+                  crossOrigin="anonymous"
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                  }}
+                />
+              )}
+              <div className="flat-card-scrim" />
+              <span className="flat-top">
+                {item.type === 'movie' ? 'Film' : 'Series'}
+                {item.year ? ` · ${item.year}` : ''}
+              </span>
+              <span className="flat-title">{item.title}</span>
+              {isVault && item.ignored ? (
+                <span className="flat-crime">Crime level: {item.ignored}% ignored</span>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

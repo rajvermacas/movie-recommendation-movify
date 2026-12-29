@@ -18,6 +18,7 @@ import { runAgent, uiStateSchema } from './agent.ts';
 import type { AgentEvent } from './agent.ts';
 import { UpstreamError } from './http.ts';
 import { buildHomeFeed, moodFor } from './home.ts';
+import { createSynopsisService } from './synopsis.ts';
 
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_MESSAGE_LENGTH = 4000;
@@ -88,6 +89,17 @@ export function createApp(deps: AppDeps): Hono {
   });
   const modelFactory: ModelFactory =
     deps.modelFactory ?? ((sessionId) => createModel(deps.config, sessionId));
+
+  const reasoningOptions = getReasoningProviderOptions(deps.config);
+  const synopsisService = createSynopsisService({
+    db: deps.db,
+    modelFactory,
+    // Small synopses do not need deep reasoning.
+    providerOptions: {
+      ...reasoningOptions,
+      openai: { ...reasoningOptions.openai, reasoningEffort: 'low' as const },
+    },
+  });
 
   const activeRuns = new Map<string, AbortController>();
 
@@ -242,10 +254,32 @@ export function createApp(deps: AppDeps): Hono {
       }
       return c.json({
         ...details,
+        // Raw TMDB overviews can spoil; never send them to the browser.
+        overview: '',
+        synopsis: synopsisService.getCached(type, id),
         mood: moodFor(details.genreIds, details.rating),
         ratings: ratingsResult,
         ...(ratingsError ? { ratingsError } : {}),
       });
+    } catch (err) {
+      const pub = toPublicError(err);
+      return c.json({ error: pub.message }, pub.status as 503);
+    }
+  });
+
+  app.get('/api/title/:type/:id/synopsis', async (c) => {
+    const type = c.req.param('type');
+    if (type !== 'movie' && type !== 'tv') {
+      return c.json({ error: 'Type must be movie or tv.' }, 400);
+    }
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) {
+      return c.json({ error: 'Invalid title id.' }, 400);
+    }
+    try {
+      const details = await tmdb.getTitleDetails(type, id, c.req.raw.signal);
+      const result = await synopsisService.getSynopsis(details, c.req.raw.signal);
+      return c.json(result);
     } catch (err) {
       const pub = toPublicError(err);
       return c.json({ error: pub.message }, pub.status as 503);
