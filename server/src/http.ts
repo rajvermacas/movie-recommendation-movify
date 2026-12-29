@@ -26,10 +26,40 @@ export type FetchJsonOptions = {
   maxRetries429?: number;
 };
 
+function serviceName(allowedHost: string): string {
+  switch (allowedHost) {
+    case 'api.themoviedb.org':
+      return 'TMDB';
+    case 'api.tavily.com':
+      return 'Web search';
+    case 'api.mdblist.com':
+      return 'MDBList';
+    case 'www.omdbapi.com':
+      return 'OMDb';
+    default:
+      return 'Upstream service';
+  }
+}
+
+function logUpstreamFailure(
+  service: string,
+  host: string,
+  path: string,
+  status: number,
+  code: string,
+): void {
+  // Path only: never log the query string (it can carry API keys).
+  console.error(`[upstream] service=${service} host=${host} path=${path} status=${status} code=${code}`);
+}
+
 function assertAllowedUrl(rawUrl: string, allowedHost: string): URL {
   const parsed = new URL(rawUrl);
   if (parsed.protocol !== 'https:' || parsed.hostname !== allowedHost) {
-    throw new UpstreamError('Blocked request to disallowed host.', 'upstream', 400);
+    throw new UpstreamError(
+      `${serviceName(allowedHost)} request was blocked. Please try again.`,
+      'upstream',
+      400,
+    );
   }
   return parsed;
 }
@@ -81,13 +111,21 @@ export async function fetchJson(options: FetchJsonOptions): Promise<unknown> {
       });
     } catch (err) {
       if (options.signal?.aborted) throw err;
+      const service = serviceName(options.allowedHost);
       if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
-        throw new UpstreamError('Upstream request timed out.', 'timeout', 504);
+        logUpstreamFailure(service, options.allowedHost, parsed.pathname, 0, 'timeout');
+        throw new UpstreamError(`${service} did not answer in time. Please try again.`, 'timeout', 504);
       }
       if (err instanceof TypeError && /redirect/i.test(err.message)) {
-        throw new UpstreamError('Blocked upstream redirect.', 'upstream', 502);
+        logUpstreamFailure(service, options.allowedHost, parsed.pathname, 0, 'upstream');
+        throw new UpstreamError(
+          `${service} redirected the request, so it was blocked. Please try again.`,
+          'upstream',
+          502,
+        );
       }
-      throw new UpstreamError('Upstream request failed.', 'upstream', 502);
+      logUpstreamFailure(service, options.allowedHost, parsed.pathname, 0, 'upstream');
+      throw new UpstreamError(`${service} did not answer. Please try again.`, 'upstream', 502);
     }
 
     if (response.status === 429) {
@@ -96,19 +134,43 @@ export async function fetchJson(options: FetchJsonOptions): Promise<unknown> {
         await sleep(delayMs, options.signal);
         continue;
       }
-      throw new UpstreamError('Upstream rate limit reached (429). Try again shortly.', 'rate_limited', 429);
+      const service = serviceName(options.allowedHost);
+      logUpstreamFailure(service, options.allowedHost, parsed.pathname, 429, 'rate_limited');
+      throw new UpstreamError(
+        `${service} is busy right now (rate limit, HTTP 429). Please try again shortly.`,
+        'rate_limited',
+        429,
+      );
     }
 
     if (!response.ok) {
-      throw new UpstreamError(`Upstream returned HTTP ${response.status}.`, 'upstream', response.status >= 400 && response.status < 600 ? response.status : 502);
+      const service = serviceName(options.allowedHost);
+      logUpstreamFailure(service, options.allowedHost, parsed.pathname, response.status, 'upstream');
+      throw new UpstreamError(
+        `${service} could not complete that request (HTTP ${response.status}). Please try again.`,
+        'upstream',
+        response.status >= 400 && response.status < 600 ? response.status : 502,
+      );
     }
 
     try {
       return await response.json();
     } catch {
-      throw new UpstreamError('Upstream returned invalid JSON.', 'invalid_response', 502);
+      const service = serviceName(options.allowedHost);
+      logUpstreamFailure(service, options.allowedHost, parsed.pathname, response.status, 'invalid_response');
+      throw new UpstreamError(
+        `${service} returned an unexpected response. Please try again.`,
+        'invalid_response',
+        502,
+      );
     }
   }
 
-  throw new UpstreamError('Upstream rate limit reached (429).', 'rate_limited', 429);
+  const service = serviceName(options.allowedHost);
+  logUpstreamFailure(service, options.allowedHost, parsed.pathname, 429, 'rate_limited');
+  throw new UpstreamError(
+    `${service} is busy right now (rate limit, HTTP 429). Please try again shortly.`,
+    'rate_limited',
+    429,
+  );
 }

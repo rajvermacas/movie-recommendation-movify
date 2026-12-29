@@ -119,6 +119,83 @@ const GENRE_NAMES: Record<string, number[]> = {
   kids: [10762],
 };
 
+function normalizeTitleText(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[’']/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Children's franchises that should not surface in the home feed by default
+// (all ASCII-folded; "Pokémon" folds to "pokemon").
+const CHILDRENS_FRANCHISE_PATTERNS = [
+  'pokemon',
+  'pikachu',
+  'paw patrol',
+  'peppa pig',
+  'bluey',
+  'spongebob',
+  'sponge bob',
+  'cocomelon',
+  'teletubbies',
+  'blues clues',
+  'pj masks',
+  'my little pony',
+  'dora the explorer',
+  'barney and friends',
+  'digimon',
+  'beyblade',
+  'yokai watch',
+  'care bears',
+  'powerpuff girls',
+  'ninjago',
+  'bubble guppies',
+  'little einsteins',
+  'octonauts',
+  'hey duggee',
+  'masha and the bear',
+] as const;
+
+const CHILDRENS_FRANCHISE_RES = CHILDRENS_FRANCHISE_PATTERNS.map(
+  (pattern) => new RegExp(`\\b${pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`),
+);
+
+export function matchedChildrensFranchise(title: string): string | null {
+  const normalized = normalizeTitleText(title);
+  for (let i = 0; i < CHILDRENS_FRANCHISE_PATTERNS.length; i += 1) {
+    if (CHILDRENS_FRANCHISE_RES[i]!.test(normalized)) return CHILDRENS_FRANCHISE_PATTERNS[i]!;
+  }
+  return null;
+}
+
+export function isChildrensFranchiseTitle(title: string): boolean {
+  return matchedChildrensFranchise(title) !== null;
+}
+
+/** Animated titles aimed at children, or a known children's franchise. */
+export function isChildrensAnimatedTitle(card: Pick<TitleCard, 'title' | 'genreIds'>): boolean {
+  if (isChildrensFranchiseTitle(card.title)) return true;
+  const animated = card.genreIds.includes(16);
+  const forKids = card.genreIds.includes(10762) || card.genreIds.includes(10751);
+  return animated && forKids;
+}
+
+const ANIMATION_WORD_RE = /\b(animation|animated|anime|cartoons?)\b/;
+const KIDS_WORD_RE = /\b(kids?|children|childrens|child)\b/;
+
+export function tasteLikesKidsAnimation(entries: readonly TasteEntry[]): boolean {
+  for (const entry of entries) {
+    if (entry.kind === 'avoid') continue;
+    if (entry.kind !== 'like' && entry.kind !== 'loved' && entry.kind !== 'mood') continue;
+    const text = normalizeTitleText(entry.value);
+    if (ANIMATION_WORD_RE.test(text) && KIDS_WORD_RE.test(text)) return true;
+  }
+  return false;
+}
+
 function wordIncludes(text: string, phrase: string): boolean {
   const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`\\b${escaped}\\b`).test(text);
@@ -129,10 +206,17 @@ function parsePreferences(entries: readonly TasteEntry[]) {
   const genreIds = new Set<number>();
   const moods = new Set<Mood>();
   const avoidedGenreIds = new Set<number>();
+  let likesKidsAnimation = false;
+  let avoidsKidsAnimation = false;
+  const likedChildrensFranchises = new Set<string>();
 
   for (const entry of entries) {
     const text = entry.value.toLowerCase();
+    const normalizedText = normalizeTitleText(entry.value);
     if (entry.kind === 'avoid') {
+      if (ANIMATION_WORD_RE.test(normalizedText) && KIDS_WORD_RE.test(normalizedText)) {
+        avoidsKidsAnimation = true;
+      }
       // Obvious always-avoid values map to TMDB genres; the rest are ignored.
       for (const [name, ids] of Object.entries(GENRE_NAMES)) {
         if (wordIncludes(text, name)) ids.forEach((id) => avoidedGenreIds.add(id));
@@ -141,6 +225,13 @@ function parsePreferences(entries: readonly TasteEntry[]) {
     }
     const positive = entry.kind === 'language' || entry.kind === 'like' || entry.kind === 'loved' || entry.kind === 'mood';
     if (!positive) continue;
+    if (entry.kind === 'like' || entry.kind === 'loved' || entry.kind === 'mood') {
+      if (ANIMATION_WORD_RE.test(normalizedText) && KIDS_WORD_RE.test(normalizedText)) {
+        likesKidsAnimation = true;
+      }
+      const franchise = matchedChildrensFranchise(entry.value);
+      if (franchise) likedChildrensFranchises.add(franchise);
+    }
 
     if (entry.kind === 'language') {
       const code = text.trim();
@@ -161,7 +252,14 @@ function parsePreferences(entries: readonly TasteEntry[]) {
       if (entry.kind === 'mood' ? wordIncludes(text, mood) : wordIncludes(text, mood)) moods.add(mood);
     }
   }
-  return { languages, genreIds, moods, avoidedGenreIds };
+  return {
+    languages,
+    genreIds,
+    moods,
+    avoidedGenreIds,
+    likesKidsAnimation: likesKidsAnimation && !avoidsKidsAnimation,
+    likedChildrensFranchises,
+  };
 }
 
 function hashSeed(text: string): number {
@@ -234,8 +332,12 @@ type Bucket = {
   items: TitleCard[];
 };
 
-function fetchSpecs(now: Date): FetchSpec[] {
+function fetchSpecs(now: Date, allowKidsAnimation = false): FetchSpec[] {
   const cutoffYear = Number(now.toISOString().slice(0, 4)) - 2;
+  // Kids (10762) stays excluded upstream unless the taste vault likes animation for kids.
+  const excludedGenresParam = allowKidsAnimation
+    ? EXCLUDED_GENRE_IDS.filter((id) => id !== 10762).join(',')
+    : EXCLUDED_GENRES_PARAM;
   const specs: FetchSpec[] = [];
   for (const language of LANGUAGES) {
     for (const type of ['movie', 'tv'] as const) {
@@ -254,7 +356,7 @@ function fetchSpecs(now: Date): FetchSpec[] {
             originalLanguage: language,
             minRating: 7.5,
             minVotes: galaxyMinVotes(language),
-            withoutGenres: EXCLUDED_GENRES_PARAM,
+            withoutGenres: excludedGenresParam,
             sortBy: 'vote_average.desc',
             limit: 8,
             cacheVersion: HOME_CACHE_VERSION,
@@ -271,7 +373,7 @@ function fetchSpecs(now: Date): FetchSpec[] {
             originalLanguage: language,
             minRating: 7.0,
             minVotes: galaxyMinVotes(language),
-            withoutGenres: EXCLUDED_GENRES_PARAM,
+            withoutGenres: excludedGenresParam,
             sortBy: 'popularity.desc',
             limit: 8,
             cacheVersion: HOME_CACHE_VERSION,
@@ -291,7 +393,7 @@ function fetchSpecs(now: Date): FetchSpec[] {
           minRating: 7.2,
           minVotes: range.min,
           maxVotes: range.max,
-          withoutGenres: EXCLUDED_GENRES_PARAM,
+          withoutGenres: excludedGenresParam,
           // Released at least 2 years ago (primary_release_date.lte for
           // movies, first_air_date.lte for series, via yearTo).
           yearTo: cutoffYear,
@@ -327,7 +429,17 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
       if (input.excludedRefs.has(ref) || taken.has(ref)) return false;
       const name = card.title.trim().toLowerCase().replace(/\s+/g, ' ');
       if (input.excludedNames.has(name)) return false;
-      if (card.genreIds.some((g) => EXCLUDED_GENRE_ID_SET.has(g))) return false;
+      if (card.genreIds.some((g) => EXCLUDED_GENRE_ID_SET.has(g))) {
+        // Animated kids titles are allowed only when the vault likes animation for kids.
+        const onlyKidsExcluded = card.genreIds
+          .filter((g) => EXCLUDED_GENRE_ID_SET.has(g))
+          .every((g) => g === 10762);
+        if (!(prefs.likesKidsAnimation && onlyKidsExcluded && card.genreIds.includes(16))) return false;
+      }
+      if (isChildrensAnimatedTitle(card) && !prefs.likesKidsAnimation) {
+        const franchise = matchedChildrensFranchise(card.title);
+        if (!franchise || !prefs.likedChildrensFranchises.has(franchise)) return false;
+      }
       if (card.genreIds.some((g) => prefs.avoidedGenreIds.has(g))) return false;
       if (card.rating === null) return false;
       if (section === 'galaxy') {
@@ -448,7 +560,7 @@ export async function buildHomeFeed(input: BuildHomeInput): Promise<HomeFeed> {
 
   // The TMDB client caches every discover URL for 6 hours; here we fan out in
   // parallel with a small concurrency limit and keep whatever succeeds.
-  const specs = fetchSpecs(now);
+  const specs = fetchSpecs(now, prefs.likesKidsAnimation);
   const settled = await mapWithConcurrency(specs, 5, (spec) => input.discover(spec.params, input.signal));
   const fulfilled = settled.filter((r): r is PromiseFulfilledResult<TitleCard[]> => r.status === 'fulfilled');
   if (fulfilled.length === 0) {

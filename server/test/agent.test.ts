@@ -8,7 +8,7 @@ import { createMemory } from '../src/memory.ts';
 import { createTmdbClient } from '../src/tools/tmdb.ts';
 import { createRatingsClient } from '../src/tools/ratings.ts';
 import { createWebClient } from '../src/tools/web.ts';
-import { runAgent } from '../src/agent.ts';
+import { pickFinalStepText, runAgent } from '../src/agent.ts';
 import type { AgentEvent } from '../src/agent.ts';
 
 const EMPTY_USAGE: LanguageModelV4Usage = {
@@ -551,6 +551,116 @@ describe('agent', () => {
         emit: () => {},
       });
       assert.equal(deps.memory.list().length, 0);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('pickFinalStepText returns only the last non-empty step text', () => {
+    assert.equal(
+      pickFinalStepText(['Let me pick the strongest.', 'That search hit a snag.', "Here's **High and Low**."]),
+      "Here's **High and Low**.",
+    );
+    assert.equal(pickFinalStepText(['Narration.', '  ', '']), 'Narration.');
+    assert.equal(pickFinalStepText(['', '  ']), '');
+    assert.equal(pickFinalStepText([]), '');
+  });
+
+  it('final message contains only the last step text, not earlier narration', async () => {
+    let step = 0;
+    let seenPrompt = '';
+    const model = new MockLanguageModelV4({
+      doStream: async ({ prompt }) => {
+        step += 1;
+        seenPrompt = JSON.stringify(prompt);
+        if (step === 1) {
+          return {
+            stream: simulateReadableStream({
+              chunks: [
+                { type: 'stream-start', warnings: [] },
+                { type: 'text-start', id: 't1' },
+                { type: 'text-delta', id: 't1', delta: 'Let me pick the strongest.That search crashed — retrying.finding one now.' },
+                { type: 'text-end', id: 't1' },
+                { type: 'tool-call', toolCallId: 'tc1', toolName: 'read_taste', input: '{}' },
+                { type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage: EMPTY_USAGE },
+              ] as LanguageModelV4StreamPart[],
+            }),
+          };
+        }
+        return {
+          stream: simulateReadableStream({
+            chunks: textStream("Here's **High and Low** — a razor-sharp procedural."),
+          }),
+        };
+      },
+    });
+    const { db, deps } = makeDeps(model, makeTmdbMockFetch({}));
+    try {
+      const events: AgentEvent[] = [];
+      const res = await runAgent(deps, {
+        conversationId: 'conv-last-step',
+        message: 'Recommend a tense procedural',
+        emit: (ev) => {
+          events.push(ev);
+        },
+      });
+      assert.equal(res.text, "Here's **High and Low** — a razor-sharp procedural.");
+      const msg = events.find((e) => e.type === 'message');
+      assert.ok(msg && msg.type === 'message');
+      assert.equal(msg.text, "Here's **High and Low** — a razor-sharp procedural.");
+      assert.equal(msg.text.includes('search crashed'), false);
+      // System prompt rules against narration / mentioning searches and errors.
+      assert.match(seenPrompt, /no text before or between tool calls/);
+      assert.match(seenPrompt, /Never mention internal searches/);
+      assert.match(seenPrompt, /60 words/);
+      assert.match(seenPrompt, /\*\*bold\*\*/);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('find_titles bad arguments return a precise tool error without calling TMDB', async () => {
+    let step = 0;
+    let tmdbCalls = 0;
+    const toolResults: unknown[] = [];
+    const model = new MockLanguageModelV4({
+      doStream: async ({ prompt }) => {
+        step += 1;
+        if (step === 1) {
+          return {
+            stream: simulateReadableStream({
+              chunks: toolCallsStream([
+                {
+                  id: 'tc1',
+                  name: 'find_titles',
+                  input: { type: 'tv', minRating: 85, sortBy: 'primary_release_date.desc' },
+                },
+              ]),
+            }),
+          };
+        }
+        for (const msg of prompt) {
+          if (msg.role === 'tool') toolResults.push(msg.content);
+        }
+        return { stream: simulateReadableStream({ chunks: textStream('Adjusted.please try again') }) };
+      },
+    });
+    const countingFetch: typeof fetch = async (input) => {
+      if (new URL(String(input)).hostname === 'api.themoviedb.org') tmdbCalls += 1;
+      return makeTmdbMockFetch({})(input);
+    };
+    const { db, deps } = makeDeps(model, countingFetch);
+    // makeDeps closes over its own fetchImpl; rebuild tmdb with the counter.
+    const tmdb2 = createTmdbClient({ apiToken: 'tok', db, fetchImpl: countingFetch });
+    try {
+      await runAgent({ ...deps, tmdb: tmdb2 }, {
+        conversationId: 'conv-bad-args',
+        message: 'Find top-rated series',
+        emit: () => {},
+      });
+      const serialized = JSON.stringify(toolResults);
+      assert.match(serialized, /Invalid find_titles argument: Invalid minRating 85/);
+      assert.equal(tmdbCalls, 0);
     } finally {
       db.close();
     }

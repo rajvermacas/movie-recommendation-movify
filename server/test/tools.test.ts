@@ -1,7 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDatabase } from '../src/db.ts';
-import { createTmdbClient } from '../src/tools/tmdb.ts';
+import {
+  InvalidTmdbParamsError,
+  createTmdbClient,
+  normalizeTmdbGenres,
+  normalizeTmdbLanguage,
+  normalizeTmdbSortBy,
+} from '../src/tools/tmdb.ts';
 import { createRatingsClient } from '../src/tools/ratings.ts';
 import { createWebClient } from '../src/tools/web.ts';
 import { fetchJson, UpstreamError } from '../src/http.ts';
@@ -267,5 +273,138 @@ describe('external tools', () => {
     } finally {
       db.close();
     }
+  });
+});
+
+describe('TMDB discover parameter normalisation', () => {
+  it('remaps date sorts to the field valid for the media type', () => {
+    assert.equal(normalizeTmdbSortBy('primary_release_date.desc', 'tv'), 'first_air_date.desc');
+    assert.equal(normalizeTmdbSortBy('first_air_date.desc', 'movie'), 'primary_release_date.desc');
+    assert.equal(normalizeTmdbSortBy('release_date.asc', 'tv'), 'first_air_date.asc');
+    assert.equal(normalizeTmdbSortBy('popularity.desc', 'tv'), 'popularity.desc');
+    assert.throws(
+      () => normalizeTmdbSortBy('banana.desc', 'tv'),
+      (err: unknown) => err instanceof InvalidTmdbParamsError && /sortBy/.test(err.message),
+    );
+  });
+
+  it('translates genre names and cross-type ids, and rejects unknown genres', () => {
+    assert.equal(normalizeTmdbGenres('Thriller', 'movie', 'withGenres'), '53');
+    assert.equal(normalizeTmdbGenres('Science Fiction', 'tv', 'withGenres'), '10765');
+    assert.equal(normalizeTmdbGenres('Science Fiction', 'movie', 'withGenres'), '878');
+    assert.equal(normalizeTmdbGenres('28', 'tv', 'withGenres'), '10759');
+    assert.deepEqual(
+      new Set((normalizeTmdbGenres('Drama, Thriller', 'movie', 'withGenres') ?? '').split(',').sort()),
+      new Set(['18', '53']),
+    );
+    assert.throws(
+      () => normalizeTmdbGenres('99999', 'movie', 'withGenres'),
+      (err: unknown) => err instanceof InvalidTmdbParamsError && /99999/.test(err.message),
+    );
+    assert.throws(
+      () => normalizeTmdbGenres('Romcomedy', 'movie', 'withGenres'),
+      (err: unknown) => err instanceof InvalidTmdbParamsError && /not a recognised genre/.test(err.message),
+    );
+    // Exclusions keep other-type numeric ids (home excludes the same list for both types).
+    assert.equal(normalizeTmdbGenres('99,10762', 'movie', 'withoutGenres'), '99,10762');
+  });
+
+  it('normalises language names and codes', () => {
+    assert.equal(normalizeTmdbLanguage('Korean'), 'ko');
+    assert.equal(normalizeTmdbLanguage('en-US'), 'en');
+    assert.equal(normalizeTmdbLanguage('hi'), 'hi');
+    assert.throws(
+      () => normalizeTmdbLanguage('Klingon'),
+      (err: unknown) => err instanceof InvalidTmdbParamsError && /originalLanguage/.test(err.message),
+    );
+  });
+
+  it('sends only normalised params upstream and never calls TMDB on bad input', async () => {
+    const db = openDatabase(':memory:');
+    try {
+      const seen: URL[] = [];
+      let calls = 0;
+      const tmdb = createTmdbClient({
+        apiToken: 'tok',
+        db,
+        fetchImpl: async (input) => {
+          calls += 1;
+          seen.push(new URL(String(input)));
+          return jsonResponse({ results: [] });
+        },
+      });
+      await tmdb.discoverTitles({
+        type: 'tv',
+        sortBy: 'primary_release_date.desc',
+        withGenres: 'Thriller',
+        originalLanguage: 'Korean',
+        yearFrom: 2015,
+        yearTo: 2020,
+      });
+      assert.equal(seen[0]?.searchParams.get('sort_by'), 'first_air_date.desc');
+      assert.equal(seen[0]?.searchParams.get('with_genres'), '53');
+      assert.equal(seen[0]?.searchParams.get('with_original_language'), 'ko');
+      assert.equal(seen[0]?.searchParams.get('first_air_date.gte'), '2015-01-01');
+      assert.equal(seen[0]?.searchParams.get('first_air_date.lte'), '2020-12-31');
+
+      const callsBefore = calls;
+      await assert.rejects(
+        () => tmdb.discoverTitles({ type: 'movie', minRating: 85 }),
+        (err: unknown) => err instanceof InvalidTmdbParamsError && /minRating/.test(err.message),
+      );
+      await assert.rejects(
+        () => tmdb.discoverTitles({ type: 'movie', yearFrom: 2025, yearTo: 2010 }),
+        (err: unknown) => err instanceof InvalidTmdbParamsError && /yearFrom/.test(err.message),
+      );
+      await assert.rejects(
+        () => tmdb.discoverTitles({ type: 'tv', dateFrom: '2021-02-30' }),
+        (err: unknown) => err instanceof InvalidTmdbParamsError && /dateFrom/.test(err.message),
+      );
+      assert.equal(calls, callsBefore, 'bad arguments must not reach TMDB');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('logs service, path without query/secrets, and status on upstream failure with a friendly message', async () => {
+    const logged: string[] = [];
+    const originalError = console.error;
+    console.error = (...args: unknown[]) => {
+      logged.push(args.map(String).join(' '));
+    };
+    try {
+      await assert.rejects(
+        () =>
+          fetchJson({
+            url: 'https://api.themoviedb.org/3/discover/movie?apikey=supersecretvalue&sort_by=banana',
+            allowedHost: 'api.themoviedb.org',
+            fetchImpl: async () => jsonResponse({ status_message: 'bad' }, 503),
+          }),
+        (err: unknown) =>
+          err instanceof UpstreamError &&
+          /TMDB could not complete that request \(HTTP 503\)\. Please try again\./.test(err.message) &&
+          !err.message.includes('supersecretvalue'),
+      );
+      await assert.rejects(
+        () =>
+          fetchJson({
+            url: 'https://api.themoviedb.org/3/search/movie?query=dune&apikey=supersecretvalue',
+            allowedHost: 'api.themoviedb.org',
+            fetchImpl: async () => {
+              throw new TypeError('fetch failed');
+            },
+          }),
+        (err: unknown) =>
+          err instanceof UpstreamError && err.message === 'TMDB did not answer. Please try again.',
+      );
+    } finally {
+      console.error = originalError;
+    }
+    const joined = logged.join('\n');
+    assert.match(joined, /service=TMDB host=api\.themoviedb\.org path=\/3\/discover\/movie status=503/);
+    assert.match(joined, /service=TMDB host=api\.themoviedb\.org path=\/3\/search\/movie status=0/);
+    assert.equal(joined.includes('supersecretvalue'), false);
+    assert.equal(joined.includes('sort_by'), false);
+    assert.equal(joined.includes('?'), false);
   });
 });

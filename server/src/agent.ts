@@ -8,6 +8,7 @@ import {
 } from './memory.ts';
 import type { MemoryChange, MemoryStore, TasteKind, TasteStrength } from './memory.ts';
 import type { MediaType, TitleCard, TmdbClient } from './tools/tmdb.ts';
+import { InvalidTmdbParamsError } from './tools/tmdb.ts';
 import type { RatingsClient } from './tools/ratings.ts';
 import type { WebClient } from './tools/web.ts';
 import { UpstreamError } from './http.ts';
@@ -117,10 +118,27 @@ const EXPLICIT_SEEN_INCLUDE_RE =
   /\b(include\s+(?:already\s+)?(?:seen|watched)|show\s+(?:my\s+)?(?:already\s+)?(?:seen|watched)|my\s+seen\s+list|already\s+(?:seen|watched)\s+(?:titles?|movies?|shows?|series|films?)|(?:movies?|shows?|series|films?|titles?)\s+i(?:'ve|\s+have)\s+(?:already\s+)?(?:seen|watched)|rewatch)\b/i;
 
 function safeToolError(err: unknown): { error: string; code?: string } {
+  if (err instanceof InvalidTmdbParamsError) {
+    return { error: err.message, code: 'invalid_input' };
+  }
   if (err instanceof UpstreamError) {
     return { error: err.message, code: err.code };
   }
   return { error: 'Tool call failed.' };
+}
+
+/**
+ * The user-facing reply is only the LAST step's text. Earlier steps may carry
+ * narration around tool calls; that must never be joined into the answer.
+ * Falls back to the last non-empty step text, then to '' (empty-answer error).
+ */
+export function pickFinalStepText(stepTexts: readonly string[]): string {
+  if (stepTexts.length === 0) return '';
+  for (let i = stepTexts.length - 1; i >= 0; i -= 1) {
+    const text = (stepTexts[i] ?? '').trim();
+    if (text) return text;
+  }
+  return '';
 }
 
 function normalizeForMatch(text: string): string {
@@ -187,6 +205,10 @@ function buildSystemPrompt(tasteDataBlock: string, state?: UIState): string {
     '',
     'Rules:',
     '- Understand intent and follow-ups from conversation history.',
+    '- Do not narrate between tool calls: produce no text before or between tool calls; only the final answer text is shown to the user.',
+    '- Never mention internal searches, tool calls, retries, errors or failures in the final answer.',
+    '- Keep the final answer to at most about 60 words.',
+    '- Reply in plain text, using only **bold** for titles (no other Markdown, headings, lists or links).',
     '- Short, friendly replies. Give a crisp, specific reason for each pick.',
     '- "Underrated" means well rated (e.g. >= 7.2) with relatively few votes (e.g. <= 25000).',
     '- Current request always beats saved taste preferences.',
@@ -295,28 +317,45 @@ export async function runAgent(
     }),
 
     find_titles: tool({
-      description: 'Search or discover movies and TV series on TMDB. Use minRating/minVotes/maxVotes for underrated gems.',
+      description:
+        'Search or discover movies and TV series on TMDB. Use minRating (0-10)/minVotes/maxVotes for underrated gems. withGenres accepts TMDB genre ids or names (e.g. "Thriller" or 53). sortBy examples: vote_average.desc, popularity.desc, primary_release_date.desc (movies) or first_air_date.desc (TV). originalLanguage accepts a code such as "ko" or a name such as "Korean".',
       inputSchema: z.object({
-        query: z.string().optional(),
-        type: z.enum(['movie', 'tv', 'multi']).default('multi'),
-        minRating: z.number().min(0).max(10).optional(),
-        minVotes: z.number().int().min(0).optional(),
-        maxVotes: z.number().int().min(1).optional(),
-        withGenres: z.string().optional(),
-        originalLanguage: z.string().max(10).optional(),
-        yearFrom: z.number().int().min(1900).max(2100).optional(),
-        yearTo: z.number().int().min(1900).max(2100).optional(),
-        sortBy: z
-          .enum(['vote_average.desc', 'popularity.desc', 'primary_release_date.desc', 'first_air_date.desc'])
+        query: z.coerce.string().max(200).optional(),
+        type: z.coerce.string().max(20).optional(),
+        minRating: z.coerce.number().optional(),
+        minVotes: z.coerce.number().optional(),
+        maxVotes: z.coerce.number().optional(),
+        withGenres: z
+          .union([z.coerce.string().max(200), z.number(), z.array(z.union([z.coerce.string(), z.number()])).max(10)])
           .optional(),
-        limit: z.number().int().min(1).max(20).optional(),
+        originalLanguage: z.coerce.string().max(40).optional(),
+        yearFrom: z.coerce.number().optional(),
+        yearTo: z.coerce.number().optional(),
+        sortBy: z.coerce.string().max(60).optional(),
+        limit: z.coerce.number().optional(),
       }),
       execute: async (args) => {
         await emitStep('find_titles');
+        const rawType = String(args.type ?? 'multi').trim().toLowerCase();
+        const normalizedType: 'movie' | 'tv' | 'multi' | null =
+          rawType === '' || rawType === 'multi' || rawType === 'all' || rawType === 'any'
+            ? 'multi'
+            : rawType === 'movie' || rawType === 'film'
+              ? 'movie'
+              : rawType === 'tv' || rawType === 'series' || rawType === 'show' || rawType === 'television'
+                ? 'tv'
+                : null;
+        if (normalizedType === null) {
+          return {
+            error: `Invalid find_titles argument: type "${args.type}" is not recognised. Use "movie", "tv" or "multi".`,
+            code: 'invalid_input',
+            results: [],
+          };
+        }
         try {
-          if (args.query && args.query.trim()) {
-            const results = await deps.tmdb.searchTitles(args.query, {
-              type: args.type,
+          if (args.query && String(args.query).trim()) {
+            const results = await deps.tmdb.searchTitles(String(args.query), {
+              type: normalizedType,
               limit: args.limit ?? 10,
               signal: input.abortSignal,
             });
@@ -324,7 +363,7 @@ export async function runAgent(
           }
           const results = await deps.tmdb.discoverTitles(
             {
-              type: args.type === 'tv' ? 'tv' : 'movie',
+              type: normalizedType === 'tv' ? 'tv' : 'movie',
               minRating: args.minRating,
               minVotes: args.minVotes,
               maxVotes: args.maxVotes,
@@ -340,7 +379,15 @@ export async function runAgent(
           return { results };
         } catch (err) {
           if (input.abortSignal?.aborted) throw err;
-          return safeToolError(err);
+          if (err instanceof InvalidTmdbParamsError) {
+            return {
+              error: `Invalid find_titles argument: ${err.message}`,
+              code: 'invalid_input',
+              results: [],
+            };
+          }
+          const safe = safeToolError(err);
+          return { ...safe, results: [] };
         }
       },
     }),
@@ -643,6 +690,9 @@ export async function runAgent(
   };
 
   let finalText = '';
+  const stepTexts: string[] = [];
+  const resolvedText = (): string =>
+    stepTexts.length > 0 ? pickFinalStepText(stepTexts) : finalText.trim();
   let streamError: unknown;
   let finishReason: string | undefined;
 
@@ -661,8 +711,9 @@ export async function runAgent(
           : [...ALL_TOOL_NAMES];
         return { activeTools };
       },
-      onStepEnd: () => {
+      onStepEnd: (step) => {
         stepCount += 1;
+        stepTexts.push(typeof step?.text === 'string' ? step.text : '');
       },
       onError: ({ error }) => {
         streamError = error;
@@ -676,7 +727,7 @@ export async function runAgent(
     if (input.abortSignal?.aborted) {
       await input.emit({ type: 'error', message: 'Request cancelled.' });
       await input.emit({ type: 'done' });
-      return { text: finalText, titles: shownTitles, webTainted, stepCount };
+      return { text: resolvedText(), titles: shownTitles, webTainted, stepCount };
     }
 
     if (streamError) {
@@ -691,7 +742,18 @@ export async function runAgent(
       throw new Error('Response was blocked by a content filter.');
     }
 
-    const trimmed = finalText.trim();
+    // Prefer the SDK's per-step texts (authoritative) over onStepEnd captures.
+    try {
+      const steps = await result.steps;
+      if (Array.isArray(steps) && steps.length > 0) {
+        stepTexts.length = 0;
+        for (const s of steps) stepTexts.push(typeof s?.text === 'string' ? s.text : '');
+      }
+    } catch {
+      // Keep whatever onStepEnd captured.
+    }
+
+    const trimmed = resolvedText();
     if (!trimmed) {
       if (stepCount >= maxSteps || finishReason === 'tool-calls') {
         throw new Error('Reached the maximum number of steps before finishing an answer.');
@@ -736,13 +798,13 @@ export async function runAgent(
     if (input.abortSignal?.aborted) {
       await input.emit({ type: 'error', message: 'Request cancelled.' });
       await input.emit({ type: 'done' });
-      return { text: finalText, titles: shownTitles, webTainted, stepCount };
+      return { text: resolvedText(), titles: shownTitles, webTainted, stepCount };
     }
     await input.emit({
       type: 'error',
       message: sanitizeErrorMessage(err, deps.secrets ?? []),
     });
     await input.emit({ type: 'done' });
-    return { text: finalText, titles: shownTitles, webTainted, stepCount };
+    return { text: resolvedText(), titles: shownTitles, webTainted, stepCount };
   }
 }

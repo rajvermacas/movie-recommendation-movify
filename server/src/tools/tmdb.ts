@@ -260,8 +260,8 @@ export type DiscoverParams = {
   minRating?: number;
   minVotes?: number;
   maxVotes?: number;
-  withGenres?: string;
-  withoutGenres?: string;
+  withGenres?: string | number | readonly (string | number)[];
+  withoutGenres?: string | number | readonly (string | number)[];
   originalLanguage?: string;
   yearFrom?: number;
   yearTo?: number;
@@ -271,9 +271,384 @@ export type DiscoverParams = {
   dateTo?: string;
   /** Cache-key namespace only (never sent upstream), e.g. to version home discover lists. */
   cacheVersion?: string;
-  sortBy?: 'vote_average.desc' | 'popularity.desc' | 'primary_release_date.desc' | 'first_air_date.desc';
+  sortBy?: string;
   limit?: number;
 };
+
+/** A model-supplied discover argument that cannot be sent to TMDB safely. */
+export class InvalidTmdbParamsError extends UpstreamError {
+  readonly field: string;
+  constructor(message: string, field = 'discover') {
+    super(message, 'invalid_response', 400);
+    this.name = 'InvalidTmdbParamsError';
+    this.field = field;
+  }
+}
+
+const MOVIE_GENRE_BY_NAME: Record<string, number> = {
+  action: 28,
+  'action and adventure': 28,
+  adventure: 12,
+  animation: 16,
+  animated: 16,
+  anime: 16,
+  cartoon: 16,
+  comedy: 35,
+  crime: 80,
+  documentary: 99,
+  documentaries: 99,
+  drama: 18,
+  dramas: 18,
+  family: 10751,
+  fantasy: 14,
+  history: 36,
+  horror: 27,
+  music: 10402,
+  musical: 10402,
+  mystery: 9648,
+  romance: 10749,
+  romantic: 10749,
+  'science fiction': 878,
+  'sci-fi and fantasy': 878,
+  'sci-fi': 878,
+  scifi: 878,
+  thriller: 53,
+  thrillers: 53,
+  'tv movie': 10770,
+  war: 10752,
+  western: 37,
+};
+
+const TV_GENRE_BY_NAME: Record<string, number> = {
+  action: 10759,
+  'action and adventure': 10759,
+  adventure: 10759,
+  animation: 16,
+  animated: 16,
+  anime: 16,
+  cartoon: 16,
+  children: 10762,
+  childrens: 10762,
+  comedy: 35,
+  crime: 80,
+  documentary: 99,
+  documentaries: 99,
+  drama: 18,
+  dramas: 18,
+  family: 10751,
+  fantasy: 10765,
+  kids: 10762,
+  kid: 10762,
+  mystery: 9648,
+  news: 10763,
+  reality: 10764,
+  'sci-fi and fantasy': 10765,
+  'science fiction': 10765,
+  'sci-fi': 10765,
+  scifi: 10765,
+  soap: 10766,
+  talk: 10767,
+  'war and politics': 10768,
+  war: 10768,
+  western: 37,
+};
+
+const GENRE_BY_NAME_BY_TYPE: Record<MediaType, Record<string, number>> = {
+  movie: MOVIE_GENRE_BY_NAME,
+  tv: TV_GENRE_BY_NAME,
+};
+
+const CROSS_TYPE_GENRE_EQUIVALENT: Record<MediaType, Record<number, number>> = {
+  // movie id -> tv id
+  movie: { 10759: 28, 10765: 878, 10768: 10752, 10762: 10751 },
+  // tv id -> movie id
+  tv: { 28: 10759, 12: 10759, 878: 10765, 14: 10765, 10752: 10768 },
+};
+
+function normalizeGenreText(text: string): string {
+  return text
+    .toLowerCase()
+    .replaceAll('&', ' and ')
+    .replace(/[’']/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const ALL_GENRE_NAMES = [...new Set([...Object.keys(MOVIE_GENRE_BY_NAME), ...Object.keys(TV_GENRE_BY_NAME)])]
+  .map((name) => normalizeGenreText(name))
+  .sort((a, b) => b.length - a.length);
+
+const GENRE_STOPWORDS = new Set(['and', 'with', 'genre', 'genres', 'movie', 'movies', 'film', 'films', 'series', 'show', 'shows', 'tv']);
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Normalise a genre argument (ids and/or names, comma = OR, pipe = AND) to a
+ * TMDB genre-id string valid for `type`. Throws InvalidTmdbParamsError with a
+ * precise message instead of letting a bad value reach TMDB. For exclusions
+ * (`strict: false`) numeric ids for the other media type are passed through,
+ * because TMDB simply ignores irrelevant exclusion ids.
+ */
+export function normalizeTmdbGenres(
+  value: string | number | readonly (string | number)[] | undefined,
+  type: MediaType,
+  field: 'withGenres' | 'withoutGenres',
+): string | undefined {
+  if (value === undefined) return undefined;
+  const raw = Array.isArray(value) ? value.join(',') : String(value);
+  if (!raw.trim()) return undefined;
+  const useAnd = raw.includes('|');
+  let text = ` ${normalizeGenreText(raw)} `;
+
+  const numbers: number[] = [];
+  text = text.replace(/\b\d+\b/g, (match) => {
+    numbers.push(Number(match));
+    return ' ';
+  });
+
+  const foundNames: string[] = [];
+  for (const name of ALL_GENRE_NAMES) {
+    const re = new RegExp(`\\b${escapeRegExp(name)}\\b`, 'g');
+    if (re.test(text)) {
+      foundNames.push(name);
+      text = text.replace(re, ' ');
+    }
+  }
+
+  const leftovers = text
+    .split(/[^a-z]+/)
+    .map((w) => w.trim())
+    .filter((w) => w && !GENRE_STOPWORDS.has(w));
+  if (leftovers.length > 0) {
+    throw new InvalidTmdbParamsError(
+      `Invalid ${field} "${raw.trim()}": "${leftovers.join(' ')}" is not a recognised genre name. Use TMDB genre ids (e.g. 53 for Thriller) or names such as ${Object.keys(GENRE_BY_NAME_BY_TYPE[type]).slice(0, 8).join(', ')}.`,
+      field,
+    );
+  }
+
+  const strict = field === 'withGenres';
+  const typeLabel = type === 'tv' ? 'TV' : 'movie';
+  const validIds = new Set(Object.values(GENRE_BY_NAME_BY_TYPE[type]));
+  const otherValidIds = new Set(Object.values(GENRE_BY_NAME_BY_TYPE[type === 'tv' ? 'movie' : 'tv']));
+  const ids: number[] = [];
+
+  for (const n of numbers) {
+    if (!Number.isInteger(n) || n <= 0) {
+      throw new InvalidTmdbParamsError(`Invalid ${field} "${raw.trim()}": genre id ${n} must be a positive integer.`, field);
+    }
+    if (validIds.has(n)) ids.push(n);
+    else if (!strict) {
+      // Exclusions: pass ids through unchanged (TMDB ignores ids that do not
+      // apply to this media type; translating them could exclude wrong genres).
+      ids.push(n);
+    } else if (CROSS_TYPE_GENRE_EQUIVALENT[type]?.[n] !== undefined) {
+      ids.push(CROSS_TYPE_GENRE_EQUIVALENT[type][n]!);
+    } else if (otherValidIds.has(n)) {
+      // A real genre id for the other media type (e.g. 53 Thriller for TV):
+      // TMDB accepts global genre ids, so keep it rather than failing.
+      ids.push(n);
+    } else {
+      throw new InvalidTmdbParamsError(
+        `Invalid ${field} "${raw.trim()}": genre id ${n} is not a recognised TMDB genre id. Use ${typeLabel} genre ids such as ${[...validIds].slice(0, 8).join(', ')} or genre names.`,
+        field,
+      );
+    }
+  }
+
+  for (const name of foundNames) {
+    const id = GENRE_BY_NAME_BY_TYPE[type][name];
+    if (id !== undefined) {
+      ids.push(id);
+    } else {
+      const other = GENRE_BY_NAME_BY_TYPE[type === 'tv' ? 'movie' : 'tv'][name];
+      if (other !== undefined) {
+        ids.push(CROSS_TYPE_GENRE_EQUIVALENT[type]?.[other] ?? other);
+      } else {
+        throw new InvalidTmdbParamsError(`Invalid ${field} "${raw.trim()}": genre "${name}" is not recognised.`, field);
+      }
+    }
+  }
+
+  const deduped = [...new Set(ids)];
+  return deduped.length > 0 ? deduped.join(useAnd ? '|' : ',') : undefined;
+}
+
+export function normalizeTmdbSortBy(sortBy: string | undefined, type: MediaType): string {
+  const dateField = type === 'movie' ? 'primary_release_date' : 'first_air_date';
+  const valid = `popularity, vote_average, vote_count, ${dateField}, original_title (each with .asc or .desc)`;
+  if (sortBy === undefined || !String(sortBy).trim()) return 'vote_average.desc';
+  const raw = String(sortBy).trim().toLowerCase().replace(/\s+/g, '_');
+  const aliases: Record<string, string> = {
+    rating: 'vote_average.desc',
+    ratings: 'vote_average.desc',
+    top_rated: 'vote_average.desc',
+    'top-rated': 'vote_average.desc',
+    popularity: 'popularity.desc',
+    popular: 'popularity.desc',
+    votes: 'vote_count.desc',
+    most_voted: 'vote_count.desc',
+    newest: `${dateField}.desc`,
+    latest: `${dateField}.desc`,
+    release_date: `${dateField}.desc`,
+    release: `${dateField}.desc`,
+    oldest: `${dateField}.asc`,
+  };
+  if (aliases[raw]) return aliases[raw]!;
+  const m = /^([a-z_]+)\.(asc|desc)$/.exec(raw);
+  if (!m) {
+    throw new InvalidTmdbParamsError(
+      `Invalid sortBy "${sortBy}": use one of ${valid} for ${type === 'tv' ? 'TV' : 'movie'} discover.`,
+      'sortBy',
+    );
+  }
+  const field = m[1]!;
+  const direction = m[2]!;
+  if (field === 'primary_release_date' || field === 'first_air_date' || field === 'release_date' || field === 'air_date') {
+    // primary_release_date is movie-only and first_air_date is TV-only on TMDB;
+    // remap to the field valid for this media type instead of sending a 400.
+    return `${dateField}.${direction}`;
+  }
+  if (field === 'popularity' || field === 'vote_average' || field === 'vote_count' || field === 'original_title') {
+    return `${field}.${direction}`;
+  }
+  throw new InvalidTmdbParamsError(
+    `Invalid sortBy "${sortBy}": "${field}" is not a valid sort field for ${type === 'tv' ? 'TV' : 'movie'} discover. Use one of ${valid}.`,
+    'sortBy',
+  );
+}
+
+const LANGUAGE_BY_NAME: Record<string, string> = {
+  english: 'en', hindi: 'hi', korean: 'ko', japanese: 'ja', french: 'fr', german: 'de',
+  spanish: 'es', italian: 'it', portuguese: 'pt', chinese: 'zh', russian: 'ru',
+  arabic: 'ar', turkish: 'tr', dutch: 'nl', polish: 'pl', swedish: 'sv',
+  norwegian: 'no', danish: 'da', finnish: 'fi', persian: 'fa', urdu: 'ur',
+  bengali: 'bn', tamil: 'ta', telugu: 'te', malayalam: 'ml', marathi: 'mr',
+  punjabi: 'pa', thai: 'th', indonesian: 'id', vietnamese: 'vi', ukrainian: 'uk',
+  czech: 'cs', greek: 'el', hebrew: 'he', romanian: 'ro', hungarian: 'hu',
+};
+
+export function normalizeTmdbLanguage(value: string | undefined): string | undefined {
+  if (value === undefined || !String(value).trim()) return undefined;
+  const raw = String(value).trim();
+  const byName = LANGUAGE_BY_NAME[raw.toLowerCase()];
+  if (byName) return byName;
+  const m = /^([a-z]{2,3})(?:[_-][a-z]{2})?$/i.exec(raw);
+  if (m) return m[1]!.toLowerCase();
+  throw new InvalidTmdbParamsError(
+    `Invalid originalLanguage "${raw}": use a language name such as "Korean" or an ISO code such as "ko" or "en".`,
+    'originalLanguage',
+  );
+}
+
+function assertValidIsoDate(value: string, field: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) {
+    throw new InvalidTmdbParamsError(`Invalid ${field} "${value}": use a YYYY-MM-DD date.`, field);
+  }
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const date = new Date(Date.UTC(y, mo - 1, d));
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) {
+    throw new InvalidTmdbParamsError(`Invalid ${field} "${value}": that is not a real calendar date.`, field);
+  }
+  return value;
+}
+
+function assertValidYear(value: number, field: string): number {
+  if (!Number.isInteger(value) || value < 1870 || value > 2100) {
+    throw new InvalidTmdbParamsError(`Invalid ${field} ${value}: use a year between 1870 and 2100.`, field);
+  }
+  return value;
+}
+
+export type NormalizedDiscoverParams = Omit<DiscoverParams, 'withGenres' | 'withoutGenres' | 'sortBy'> & {
+  withGenres?: string;
+  withoutGenres?: string;
+  sortBy: string;
+  dateParamFrom?: string;
+  dateParamTo?: string;
+};
+
+/**
+ * Validate/normalise every model-supplied discover argument so a bad value
+ * cannot reach TMDB. Throws InvalidTmdbParamsError with a precise message.
+ */
+export function normalizeDiscoverParams(params: DiscoverParams): NormalizedDiscoverParams {
+  if (params.type !== 'movie' && params.type !== 'tv') {
+    throw new InvalidTmdbParamsError(
+      `Invalid type "${String(params.type)}": discover needs type "movie" or "tv".`,
+      'type',
+    );
+  }
+  const type = params.type;
+
+  if (params.minRating !== undefined && (!Number.isFinite(params.minRating) || params.minRating < 0 || params.minRating > 10)) {
+    throw new InvalidTmdbParamsError(
+      `Invalid minRating ${params.minRating}: use a number between 0 and 10 (for example 7.5).`,
+      'minRating',
+    );
+  }
+  for (const [field, v] of [
+    ['minVotes', params.minVotes],
+    ['maxVotes', params.maxVotes],
+  ] as const) {
+    if (v !== undefined && (!Number.isInteger(v) || v < 0 || (field === 'maxVotes' && v < 1))) {
+      throw new InvalidTmdbParamsError(
+        `Invalid ${field} ${v}: use a ${field === 'maxVotes' ? 'positive' : 'non-negative'} integer vote count.`,
+        field,
+      );
+    }
+  }
+  if (params.minVotes !== undefined && params.maxVotes !== undefined && params.minVotes > params.maxVotes) {
+    throw new InvalidTmdbParamsError(
+      `Invalid vote range: minVotes ${params.minVotes} is greater than maxVotes ${params.maxVotes}.`,
+      'minVotes',
+    );
+  }
+  if (params.limit !== undefined && !Number.isFinite(params.limit)) {
+    throw new InvalidTmdbParamsError(`Invalid limit ${params.limit}: use an integer between 1 and 20.`, 'limit');
+  }
+
+  const yearFrom = params.yearFrom !== undefined ? assertValidYear(params.yearFrom, 'yearFrom') : undefined;
+  const yearTo = params.yearTo !== undefined ? assertValidYear(params.yearTo, 'yearTo') : undefined;
+  if (yearFrom !== undefined && yearTo !== undefined && yearFrom > yearTo) {
+    throw new InvalidTmdbParamsError(
+      `Invalid year range: yearFrom ${yearFrom} is after yearTo ${yearTo}.`,
+      'yearFrom',
+    );
+  }
+  const dateParamFrom =
+    params.dateFrom !== undefined
+      ? assertValidIsoDate(params.dateFrom, 'dateFrom')
+      : yearFrom !== undefined
+        ? `${yearFrom}-01-01`
+        : undefined;
+  const dateParamTo =
+    params.dateTo !== undefined
+      ? assertValidIsoDate(params.dateTo, 'dateTo')
+      : yearTo !== undefined
+        ? `${yearTo}-12-31`
+        : undefined;
+  if (dateParamFrom && dateParamTo && dateParamFrom > dateParamTo) {
+    throw new InvalidTmdbParamsError(
+      `Invalid date range: dateFrom ${dateParamFrom} is after dateTo ${dateParamTo}.`,
+      'dateFrom',
+    );
+  }
+
+  return {
+    ...params,
+    type,
+    sortBy: normalizeTmdbSortBy(params.sortBy, type),
+    withGenres: normalizeTmdbGenres(params.withGenres, type, 'withGenres'),
+    withoutGenres: normalizeTmdbGenres(params.withoutGenres, type, 'withoutGenres'),
+    originalLanguage: normalizeTmdbLanguage(params.originalLanguage),
+    limit: params.limit === undefined ? undefined : Math.min(20, Math.max(1, Math.trunc(params.limit))),
+    dateParamFrom,
+    dateParamTo,
+  };
+}
 
 export function createTmdbClient(options: TmdbClientOptions) {
   function requireToken(): string {
@@ -317,7 +692,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
 
     const parsed = schema.safeParse(raw);
     if (!parsed.success) {
-      throw new UpstreamError('TMDB returned an unexpected response shape.', 'invalid_response', 502);
+      throw new UpstreamError('TMDB returned an unexpected response. Please try again.', 'invalid_response', 502);
     }
 
     cacheSet(options.db, cacheKey, parsed.data, ttlMs);
@@ -328,7 +703,7 @@ export function createTmdbClient(options: TmdbClientOptions) {
     query: string,
     opts?: { type?: MediaType | 'multi'; limit?: number; signal?: AbortSignal },
   ): Promise<TitleCard[]> {
-    const clean = query.trim().slice(0, 120);
+    const clean = String(query ?? '').trim().slice(0, 120);
     if (!clean) return [];
     const kind = opts?.type ?? 'multi';
     const path = kind === 'movie' ? '/search/movie' : kind === 'tv' ? '/search/tv' : '/search/multi';
@@ -524,35 +899,35 @@ export function createTmdbClient(options: TmdbClientOptions) {
   }
 
   async function discoverTitles(params: DiscoverParams, signal?: AbortSignal): Promise<TitleCard[]> {
-    const dateField = params.type === 'movie' ? 'primary_release_date' : 'first_air_date';
-    const dateFrom = params.dateFrom ?? (params.yearFrom ? `${params.yearFrom}-01-01` : undefined);
-    const dateTo = params.dateTo ?? (params.yearTo ? `${params.yearTo}-12-31` : undefined);
+    // Throws InvalidTmdbParamsError before any network call on bad input.
+    const normalized = normalizeDiscoverParams(params);
+    const dateField = normalized.type === 'movie' ? 'primary_release_date' : 'first_air_date';
     const data = await request(
-      `/discover/${params.type}`,
+      `/discover/${normalized.type}`,
       {
         include_adult: 'false',
         language: 'en-US',
         page: 1,
-        sort_by: params.sortBy ?? 'vote_average.desc',
-        'vote_average.gte': params.minRating,
-        'vote_count.gte': params.minVotes ?? 50,
-        'vote_count.lte': params.maxVotes,
-        with_genres: params.withGenres,
-        without_genres: params.withoutGenres,
-        with_original_language: params.originalLanguage,
-        [`${dateField}.gte`]: dateFrom,
-        [`${dateField}.lte`]: dateTo,
+        sort_by: normalized.sortBy,
+        'vote_average.gte': normalized.minRating,
+        'vote_count.gte': normalized.minVotes ?? 50,
+        'vote_count.lte': normalized.maxVotes,
+        with_genres: normalized.withGenres,
+        without_genres: normalized.withoutGenres,
+        with_original_language: normalized.originalLanguage,
+        [`${dateField}.gte`]: normalized.dateParamFrom,
+        [`${dateField}.lte`]: normalized.dateParamTo,
       },
       searchResponseSchema,
       signal,
       TTL_MS,
-      params.cacheVersion,
+      normalized.cacheVersion,
     );
 
     return data.results
-      .map((item) => toCard(item, params.type))
+      .map((item) => toCard(item, normalized.type))
       .filter((item): item is TitleCard => item !== null)
-      .slice(0, params.limit ?? 12);
+      .slice(0, normalized.limit ?? 12);
   }
 
   return {

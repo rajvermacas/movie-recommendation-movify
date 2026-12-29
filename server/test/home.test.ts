@@ -3,10 +3,19 @@ import assert from 'node:assert/strict';
 import { loadConfig } from '../src/config.ts';
 import { openDatabase } from '../src/db.ts';
 import { createApp } from '../src/index.ts';
-import { ignoredForVotes, moodFor } from '../src/home.ts';
+import {
+  buildHomeFeed,
+  ignoredForVotes,
+  isChildrensAnimatedTitle,
+  isChildrensFranchiseTitle,
+  moodFor,
+  tasteLikesKidsAnimation,
+} from '../src/home.ts';
 import { createMemory } from '../src/memory.ts';
 import type { HomeTitle } from '../src/home.ts';
 import { createTmdbClient } from '../src/tools/tmdb.ts';
+import type { TitleCard } from '../src/tools/tmdb.ts';
+import type { TasteEntry } from '../src/memory.ts';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -299,5 +308,96 @@ describe('/api/title ratings + mood', () => {
     } finally {
       db.close();
     }
+  });
+});
+
+describe("children's franchises in the home feed", () => {
+  const card = (over: Partial<TitleCard> & Pick<TitleCard, 'id' | 'type' | 'title'>): TitleCard => ({
+    year: '2020',
+    overview: 'Overview.',
+    posterUrl: '/poster.jpg',
+    backdropUrl: null,
+    rating: 8.0,
+    votes: 4000,
+    language: 'en',
+    genreIds: [18],
+    ...over,
+  });
+
+  const POOL: TitleCard[] = [
+    card({ id: 101, type: 'movie', title: 'Pokémon: The First Movie', genreIds: [16, 10751, 35], year: '1999' }),
+    card({ id: 103, type: 'movie', title: 'Midnight Ronin', genreIds: [16, 28] }),
+    card({ id: 104, type: 'movie', title: 'Quiet Harbour', genreIds: [18] }),
+    card({ id: 105, type: 'tv', title: 'Rainbow Pup Academy', genreIds: [16, 10762] }),
+    card({ id: 106, type: 'tv', title: 'Harbour Nights', genreIds: [18, 80] }),
+    // Vault-range (low votes, old) copies.
+    card({ id: 201, type: 'movie', title: 'Pokémon Forever', genreIds: [16, 10751], votes: 800, rating: 7.6, year: '2001' }),
+    card({ id: 202, type: 'movie', title: 'Old Quiet Drama', genreIds: [18], votes: 800, rating: 7.6, year: '2001' }),
+    card({ id: 203, type: 'tv', title: 'Old Harbour Series', genreIds: [18], votes: 800, rating: 7.6, year: '2001' }),
+  ];
+
+  function fakeDiscover() {
+    return async (params: { type: string; withoutGenres?: string | number | readonly (string | number)[] }) => {
+      const excluded = new Set(
+        String(params.withoutGenres ?? '')
+          .split(',')
+          .map((v) => Number(v.trim()))
+          .filter((n) => Number.isInteger(n)),
+      );
+      return POOL.filter(
+        (c) => c.type === params.type && !c.genreIds.some((g) => excluded.has(g)),
+      );
+    };
+  }
+
+  const tasteEntry = (value: string, kind: TasteEntry['kind'] = 'like'): TasteEntry =>
+    ({
+      id: `t-${value}`,
+      kind,
+      value,
+      strength: 'always',
+      source: 'said',
+      quote: value,
+      createdAt: 0,
+    }) as TasteEntry;
+
+  it('detects children\'s franchises and kids-animation taste', () => {
+    assert.equal(isChildrensFranchiseTitle('Pokémon: The First Movie'), true);
+    assert.equal(isChildrensFranchiseTitle('Detective Pikachu'), true);
+    assert.equal(isChildrensFranchiseTitle('PAW Patrol: The Movie'), true);
+    assert.equal(isChildrensAnimatedTitle({ title: 'Generic Toons', genreIds: [16, 10751] }), true);
+    assert.equal(isChildrensAnimatedTitle({ title: 'Midnight Ronin', genreIds: [16, 28] }), false);
+    assert.equal(tasteLikesKidsAnimation([tasteEntry('animation for kids')]), true);
+    assert.equal(tasteLikesKidsAnimation([tasteEntry('kids animation')]), true);
+    assert.equal(tasteLikesKidsAnimation([tasteEntry("children's animated shows")]), true);
+    assert.equal(tasteLikesKidsAnimation([tasteEntry('I love anime')]), false);
+    assert.equal(tasteLikesKidsAnimation([tasteEntry('animation for kids', 'avoid')]), false);
+  });
+
+  it('drops Pokémon and other kids animation by default, but keeps adult animation', async () => {
+    const feed = await buildHomeFeed({
+      discover: fakeDiscover(),
+      entries: [],
+      excludedRefs: new Set(),
+      excludedNames: new Set(),
+    });
+    const all = [...feed.galaxy, ...feed.vault];
+    assert.ok(all.length > 0);
+    assert.ok(all.every((t) => !/pokémon/i.test(t.title)), 'no Pokémon in feed');
+    assert.ok(all.every((t) => t.title !== 'Rainbow Pup Academy'), 'kids-genre show excluded');
+    assert.ok(all.some((t) => t.title === 'Midnight Ronin'), 'adult animation kept');
+    assert.ok(all.some((t) => t.title === 'Quiet Harbour'), 'drama kept');
+  });
+
+  it('allows kids animation when the stored taste likes animation for kids', async () => {
+    const feed = await buildHomeFeed({
+      discover: fakeDiscover(),
+      entries: [tasteEntry('animation for kids')],
+      excludedRefs: new Set(),
+      excludedNames: new Set(),
+    });
+    const titles = [...feed.galaxy, ...feed.vault].map((t) => t.title);
+    assert.ok(titles.some((t) => /pokémon/i.test(t)), 'Pokémon allowed for this taste');
+    assert.ok(titles.includes('Rainbow Pup Academy'), 'kids-genre animated show allowed');
   });
 });

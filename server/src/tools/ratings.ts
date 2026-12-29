@@ -209,7 +209,7 @@ export function createRatingsClient(options: RatingsClientOptions) {
         });
         const parsed = mdbListSchema.safeParse(raw);
         if (!parsed.success) {
-          throw new UpstreamError('MDBList returned an unexpected response shape.', 'invalid_response', 502);
+          throw new UpstreamError('MDBList returned an unexpected response. Please try again.', 'invalid_response', 502);
         }
 
         const result: RatingsResult = {
@@ -241,7 +241,7 @@ export function createRatingsClient(options: RatingsClientOptions) {
       });
       const parsed = omdbSchema.safeParse(raw);
       if (!parsed.success) {
-        throw new UpstreamError('OMDb returned an unexpected response shape.', 'invalid_response', 502);
+        throw new UpstreamError('OMDb returned an unexpected response. Please try again.', 'invalid_response', 502);
       }
       if (parsed.data.Response === 'False') {
         throw new UpstreamError(parsed.data.Error || 'Title not found on OMDb.', 'upstream', 404);

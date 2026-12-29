@@ -97,7 +97,7 @@ export function createWebClient(options: WebClientOptions) {
 
     const parsed = tavilyResponseSchema.safeParse(raw);
     if (!parsed.success) {
-      throw new UpstreamError('Tavily returned an unexpected response shape.', 'invalid_response', 502);
+      throw new UpstreamError('Web search returned an unexpected response. Please try again.', 'invalid_response', 502);
     }
 
     const results: WebSearchHit[] = parsed.data.results
