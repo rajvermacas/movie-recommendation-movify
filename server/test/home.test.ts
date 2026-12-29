@@ -110,6 +110,9 @@ describe('moodFor / ignoredForVotes', () => {
     // The Family Man (TV): Action & Adventure, Drama — wild or dark both acceptable
     assert.ok(['wild', 'dark'].includes(moodFor([10759, 18], 8.7)));
     // Plain drama / mystery alone fall through to daylight; romance alone is warm.
+    assert.equal(moodFor([12, 878, 18], 7.0), 'mind'); // sci-fi adventure is not wild
+    assert.equal(moodFor([18, 37], 8.2), 'wild'); // western
+    assert.equal(moodFor([12, 18, 10749, 10752, 37], 7.5), 'wild');
     assert.equal(moodFor([18], 9.0), 'daylight');
     assert.equal(moodFor([9648], 9.0), 'daylight');
     assert.equal(moodFor([10749], 7.0), 'warm');

@@ -18,10 +18,12 @@ export type HomeFeed = {
  * One small pure mood function, shared by /api/home and /api/title.
  * Priority order (first match wins); rating never changes the result:
  *   sci-fi (878 / 10765) together with mystery (9648) or thriller (53) -> mind
+ *   western (37) -> wild
  *   horror (27), crime (80), war (10752 / 10768) or thriller (53) -> dark
- *   action (28), adventure (12) or action & adventure (10759) -> wild
+ *   other sci-fi films (878), unless action and adventure are both present -> mind
  *   animation (16) or fantasy (14) [incl. romance+fantasy] -> dreamy
  *   comedy (35), family (10751) or romance (10749) -> warm
+ *   action (28), adventure (12) or action & adventure (10759) -> wild
  *   plain drama (18) / anything else -> daylight
  * The second parameter is accepted for call-site compatibility and ignored.
  */
@@ -30,10 +32,12 @@ export function moodFor(genreIds: readonly number[], _rating?: number | null): M
   const has = (...ids: number[]) => genreIds.some((g) => ids.includes(g));
   const sciFi = has(878, 10765);
   if (sciFi && has(9648, 53)) return 'mind';
+  if (has(37)) return 'wild';
   if (has(27, 80, 10752, 10768, 53)) return 'dark';
-  if (has(28, 12, 10759)) return 'wild';
+  if (has(878) && !(has(28) && has(12))) return 'mind';
   if (has(16, 14)) return 'dreamy';
   if (has(35, 10751, 10749)) return 'warm';
+  if (has(28, 12, 10759)) return 'wild';
   return 'daylight';
 }
 
@@ -128,12 +132,12 @@ export function isKnownGenreId(genreId: number): boolean {
  * (and moodFor) here. Candidates are always re-checked with moodFor().
  */
 export const MOOD_GENRE_MIXES: Record<Mood, { movie: readonly string[]; tv: readonly string[] }> = {
-  mind: { movie: ['878,9648', '878,53'], tv: ['10765,9648'] },
+  mind: { movie: ['878,9648', '878,53', '878'], tv: ['10765,9648'] },
   dark: { movie: ['27|80|53|10752'], tv: ['80|10768'] },
-  wild: { movie: ['28|12'], tv: ['10759'] },
+  wild: { movie: ['28|12|37'], tv: ['10759'] },
   dreamy: { movie: ['16|14'], tv: ['16|10765'] },
   warm: { movie: ['35|10751|10749'], tv: ['35|10751'] },
-  daylight: { movie: ['18|37|36'], tv: ['18|37'] },
+  daylight: { movie: ['18|36'], tv: ['18'] },
 };
 
 /**

@@ -18,7 +18,7 @@ export const VIBES = [
   { id: 'romantic', definition: 'A gentle love story as the emotional centre, tender and hopeful.', examples: ['Before Sunrise', 'Pride & Prejudice'] },
   { id: 'love', definition: 'Mutual, overwhelming love that defines both lives; one-sided or artificial companionship tinged with melancholy is loneliness or romantic instead.', examples: ['Titanic', 'Casablanca'] },
   { id: 'sexy', definition: 'Erotic charge and desire, seduction or erotic deception as the driving tension.', examples: ['Basic Instinct', '9½ Weeks'] },
-  { id: 'wild', definition: 'Untamed nature and primal freedom; the wilderness as a force.', examples: ['Mad Max: Fury Road', 'The Revenant'] },
+  { id: 'wild', definition: 'Literally wild: raw frontier or wilderness, lawless land and untamed people. Not fast action, family adventure or sci-fi.', examples: ['Legends of the Fall', 'Django Unchained'] },
   { id: 'mind-bending', definition: 'Reality and timelines fold; you must rethink what you saw.', examples: ['Inception', 'Predestination'] },
   { id: 'mind-blowing', definition: 'Awe, scale and revelations that leave viewers stunned; quiet films qualify when a revelation rewires understanding.', examples: ['Interstellar', '2001: A Space Odyssey'] },
   { id: 'heist', definition: 'The thrill of planning and pulling off a theft, beat by beat.', examples: ['Heat', "Ocean's Eleven"] },
@@ -286,7 +286,7 @@ const GENRE_VIBE_MAP: Record<string, Array<[VibeId, number]>> = {
   Animation: [['whimsical', 0.45]],
   'Science Fiction': [['space', 0.45]],
   Action: [['adrenaline', 0.5]],
-  Adventure: [['wild', 0.4]],
+  Adventure: [['epic', 0.35]],
   Fantasy: [['dreamlike', 0.45]],
   War: [['survival', 0.4]],
   Western: [['wild', 0.45]],
@@ -345,7 +345,7 @@ export function fallbackTagTitle(input: VibeTagInput): TitleVibes {
   return { lead, supporting, mood: fallbackMood(input.genres), source: 'fallback' };
 }
 
-const VIBES_PROMPT_VERSION = 'vibes-v1';
+const VIBES_PROMPT_VERSION = 'vibes-v2';
 const PERMANENT_TTL_MS = 100 * 365.25 * 24 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 20_000;
 const BATCH_SIZE = 10;
